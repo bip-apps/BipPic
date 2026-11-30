@@ -1,0 +1,45 @@
+name: CI
+
+# Builds the apps (debug, Android's throwaway debug key) and runs the server tests.
+# No secrets, no signing, no publishing.
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0 # the build number is the commit count
+      - uses: actions/setup-java@v5
+        with:
+          java-version: 21
+          distribution: temurin
+          cache: gradle
+      - name: Build debug apps
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug :tv:assembleDebug --stacktrace
+
+  server-tests:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Version is the same for app and server
+        working-directory: .
+        run: test "$(cat VERSION)" = "$(cat server/bippic_server/VERSION)"
+      - run: pip install -r requirements-dev.txt
+      - run: python -m pytest -q

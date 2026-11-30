@@ -1,0 +1,5 @@
+<resources>
+    <style name="Theme.BipPicTv" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#FF070B12</item>
+    </style>
+</resources>

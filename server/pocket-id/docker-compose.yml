@@ -1,0 +1,27 @@
+# Pocket ID: sign in with passkeys. Start: docker compose up -d   (see SETUP.md, step 5)
+services:
+  pocket-id:
+    image: pocketid/pocket-id:v2.19.3-distroless
+    container_name: pocket-id
+    restart: unless-stopped
+    user: "1000:1000"                   # owns ./data
+    env_file: .env                      # APP_URL, ENCRYPTION_KEY (see .env.example)
+    environment:
+      TRUST_PROXY: "true"               # behind the Cloudflare tunnel
+    ports:
+      - "127.0.0.1:1411:1411"           # only on this machine
+    volumes:
+      - ./data:/app/data
+    networks: [immich]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "/app/pocket-id", "healthcheck"]
+      interval: 90s
+      timeout: 5s
+      retries: 2
+      start_period: 10s
+
+networks:
+  immich:
+    external: true
+    name: ${BIPPIC_DOCKER_NETWORK:-immich_default}

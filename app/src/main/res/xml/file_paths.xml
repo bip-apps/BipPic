@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Files BipPic hands to other apps: the update for Android's installer, and photo previews
+     shared from the server (only for the moment of sharing). -->
+<paths>
+    <cache-path name="update" path="update/" />
+    <cache-path name="preview" path="preview/" />
+    <cache-path name="share" path="share/" />
+</paths>

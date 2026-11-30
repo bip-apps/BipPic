@@ -1,0 +1,93 @@
+{
+ "_note": "Everything Bip says on the photo TV (English, French, Arabic; the TV's language picks). Voice: recorded in Bip's own voice by tools/bip_voice.py (assets/bip/voice/<lang>_<moment><n>.ogg).",
+ "hello": {
+  "voice": true,
+  "lines": [
+   [
+    "Hi! Let's look at the family's photos!",
+    "Salut ! Regardons les photos de la famille !",
+    "مرحبا! لنشاهد صور العائلة!"
+   ],
+   [
+    "Welcome back! So many memories here.",
+    "Te revoilà ! Il y a tellement de souvenirs ici.",
+    "أهلا بعودتك! هناك الكثير من الذكريات هنا."
+   ]
+  ]
+ },
+ "newphotos": {
+  "voice": true,
+  "lines": [
+   [
+    "New family photos just arrived!",
+    "De nouvelles photos de famille sont arrivées !",
+    "وصلت صور عائلية جديدة!"
+   ],
+   [
+    "Look, someone shared new photos!",
+    "Regarde, quelqu'un a partagé de nouvelles photos !",
+    "انظر، شارك أحدهم صورًا جديدة!"
+   ]
+  ]
+ },
+ "onthisday": {
+  "voice": true,
+  "lines": [
+   [
+    "Look! On this day, years ago…",
+    "Regarde ! Ce jour-là, il y a quelques années…",
+    "انظر! في مثل هذا اليوم قبل سنوات…"
+   ],
+   [
+    "Do you remember this day?",
+    "Tu te souviens de ce jour ?",
+    "هل تتذكر هذا اليوم؟"
+   ]
+  ]
+ },
+ "place": {
+  "voice": true,
+  "lines": [
+   [
+    "Let's travel there together!",
+    "Partons là-bas ensemble !",
+    "هيا نسافر إلى هناك معًا!"
+   ]
+  ]
+ },
+ "trip": {
+  "voice": true,
+  "lines": [
+   [
+    "What a trip! Sit back and enjoy.",
+    "Quel voyage ! Installe-toi et profite.",
+    "يا لها من رحلة! استرخِ واستمتع."
+   ]
+  ]
+ },
+ "slideshow": {
+  "voice": true,
+  "lines": [
+   [
+    "Sit back and enjoy the show!",
+    "Installe-toi et profite du spectacle !",
+    "استرخِ واستمتع بالعرض!"
+   ],
+   [
+    "Here come the photos!",
+    "Voici les photos !",
+    "ها هي الصور!"
+   ]
+  ]
+ },
+ "cast": {
+  "voice": true,
+  "lines": [
+   [
+    "Someone sent you photos!",
+    "Quelqu'un t'a envoyé des photos !",
+    "أرسل لك أحدهم صورًا!"
+   ]
+  ]
+ }
+}

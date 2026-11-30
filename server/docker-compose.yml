@@ -1,0 +1,22 @@
+# BipPic server. Start: docker compose up -d --build   (see SETUP.md, step 7)
+services:
+  bippic:
+    build: .
+    container_name: bippic
+    restart: unless-stopped
+    user: "1000:1000"                   # owns ./data
+    env_file: .env                      # keys and addresses (see .env.example)
+    ports:
+      - "127.0.0.1:8791:8790"           # only on this machine; the tunnel reaches it through Docker
+    volumes:
+      - ./data:/data                    # family database, TV links, encrypted vault: back this folder up
+    networks: [immich]
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+
+networks:
+  immich:
+    external: true
+    name: ${BIPPIC_DOCKER_NETWORK:-immich_default}   # the network Immich's own setup creates
