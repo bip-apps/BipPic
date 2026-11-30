@@ -61,17 +61,25 @@ class Family private constructor(private val context: Context) {
 
     // ---------- joining with an invite (new person, not signed in yet) ----------
 
-    data class Join(val base: String, val code: String)
+    /** The invite page link or the app link (bippic://join?...) from the QR code, see [JoinLink]. */
+    fun parseInvite(text: String): JoinLink.Join? = JoinLink.parse(text)
 
-    /** "https://photos.example.org/join/CODE" from the QR code. */
-    fun parseInvite(text: String): Join? {
-        val uri = runCatching { Uri.parse(text.trim()) }.getOrNull() ?: return null
-        val segs = uri.pathSegments
-        if (uri.scheme != "https" || segs.size != 2 || segs[0] != "join") return null
-        return Join("https://${uri.authority}", segs[1])
+    /**
+     * After the person said OK to "Join the circle at …?" (not signed in): this phone now talks to
+     * that server, and for a "Home Wi-Fi only" one trusts exactly the certificate the invite names.
+     */
+    fun useServerOf(join: JoinLink.Join) {
+        if (join.fingerprint != null) HomePin.set(join.host, join.fingerprint)
+        val known = (listOf(immich.tailscaleUrl) + immich.internetUrls).mapNotNull { HomePin.hostOf(it) }
+        if (join.host !in known) {
+            // Another server than the built-in or typed one: only the invite's address from now on.
+            immich.tailscaleUrl = ""
+            immich.internetUrls = listOf(join.base)
+        }
+        serverUrl = join.base
     }
 
-    fun requestToJoin(join: Join, name: String, email: String): String {
+    fun requestToJoin(join: JoinLink.Join, name: String, email: String): String {
         val body = JSONObject().put("name", name.trim()).put("email", email.trim())
         val r = JSONObject(http(Request.Builder().url("${join.base}/join/${join.code}").post(body.toString().toRequestBody(JSON)).build()))
         prefs.edit().putString("join_base", join.base).putLong("join_id", r.getLong("request_id"))
@@ -92,6 +100,19 @@ class Family private constructor(private val context: Context) {
         val secret = prefs.getString("join_secret", null) ?: return "none" to null
         val r = JSONObject(http(Request.Builder().url("$base/join/requests/$id?secret=${Uri.encode(secret)}").get().build()))
         return r.getString("status") to r.optString("setup_url").takeIf { it.isNotBlank() }
+    }
+
+    /**
+     * "Home Wi-Fi only" circle (no passkeys): the approved person chooses their password, once
+     * (server: POST /join/requests/{id}/password). Returns the email to sign in with.
+     */
+    fun choosePassword(password: String): String {
+        val base = prefs.getString("join_base", null) ?: throw ImmichException(0, "No request to finish")
+        val id = prefs.getLong("join_id", 0)
+        val secret = prefs.getString("join_secret", null) ?: throw ImmichException(0, "No request to finish")
+        val body = JSONObject().put("secret", secret).put("password", password)
+        val r = JSONObject(http(Request.Builder().url("$base/join/requests/$id/password").post(body.toString().toRequestBody(JSON)).build()))
+        return r.optString("email").ifBlank { joinEmail }
     }
 
     fun joinFinished() {
@@ -128,10 +149,22 @@ class Family private constructor(private val context: Context) {
         }
     }
 
-    /** Returns (join link for the QR code, approved in advance). */
-    fun invite(name: String, role: String): Pair<String, Boolean> {
+    /**
+     * [qrLink]: the one QR code for everyone (invite page, plus `#fp=` for a "Home Wi-Fi only" server);
+     * [url]: the invite page, to send; [appLink]: opens BipPic directly (bippic://join?...).
+     */
+    data class Invite(val url: String, val qrLink: String, val appLink: String, val approved: Boolean)
+
+    fun invite(name: String, role: String): Invite {
         val r = JSONObject(api("POST", "/family/invites", JSONObject().put("name", name.trim()).put("role", role)))
-        return r.getString("url") to r.getBoolean("approved")
+        val url = r.getString("url")
+        // An older server has no app_link: built here from the page link (plus this phone's own pin, if any).
+        val parsed = JoinLink.parse(url)?.let { it.copy(fingerprint = HomePin.pinForUrl(it.base)) }
+        val appLink = r.optString("app_link").takeIf { it.startsWith("bippic://join") }
+            ?: parsed?.let { JoinLink.appLink(it) } ?: url
+        val qrLink = r.optString("qr_link").takeIf { it.startsWith("https://") }
+            ?: parsed?.let { JoinLink.qrLink(it) } ?: url
+        return Invite(url, qrLink, appLink, r.getBoolean("approved"))
     }
 
     /**

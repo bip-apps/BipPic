@@ -110,7 +110,8 @@ CREATE TABLE IF NOT EXISTS join_requests (
     poll_hash   TEXT NOT NULL,
     immich_id   TEXT,
     pocket_id   TEXT,
-    setup_done  INTEGER NOT NULL DEFAULT 0,
+    setup_done  INTEGER NOT NULL DEFAULT 0,  -- passkey made or password chosen (once)
+    linked_existing INTEGER NOT NULL DEFAULT 0,  -- approved onto a photo account that existed before
     decided_by  TEXT,
     decided_at  INTEGER,
     created_at  INTEGER NOT NULL
@@ -138,6 +139,10 @@ class Database:
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA foreign_keys=ON")
         self.conn.executescript(SCHEMA)
+        # Columns added after the first release (CREATE TABLE IF NOT EXISTS doesn't add them).
+        cols = {r[1] for r in self.conn.execute("PRAGMA table_info(join_requests)")}
+        if "linked_existing" not in cols:
+            self.conn.execute("ALTER TABLE join_requests ADD COLUMN linked_existing INTEGER NOT NULL DEFAULT 0")
         self.lock = threading.RLock()
         self.r = _Reader(self)
 

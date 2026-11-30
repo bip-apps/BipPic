@@ -24,6 +24,11 @@ class MainActivity : ComponentActivity() {
     val connect = mutableStateOf<app.bippic.immich.HomePin.Connect?>(null)
     val connectError = mutableStateOf<String?>(null)
 
+    /** "Join a circle" (bippic://join link, invite QR code or typed code), waiting for the OK. */
+    val join = mutableStateOf<app.bippic.immich.JoinLink.Join?>(null)
+    /** The join the person said OK to: the sign-in screen opens its profile form with it. */
+    val joinConfirmed = mutableStateOf<app.bippic.immich.JoinLink.Join?>(null)
+
     /** Where a tapped notification leads: sharing, family, update. */
     val openTarget = mutableStateOf<String?>(null)
 
@@ -33,6 +38,13 @@ class MainActivity : ComponentActivity() {
         val text = result.contents ?: return@registerForActivityResult
         // The installer's QR code for a "Home Wi-Fi only" server, whatever scan was asked for.
         app.bippic.immich.HomePin.parseConnect(text)?.let { connect.value = it; onScan = null; return@registerForActivityResult }
+        // A "Join a circle" app link, whatever scan was asked for (the confirm explains what happens).
+        if (text.trim().startsWith("bippic://join", ignoreCase = true)) {
+            onScan = null
+            val j = app.bippic.immich.JoinLink.parse(text)
+            if (j != null) join.value = j else connectError.value = "That invite is not valid (it needs an https address and a code)"
+            return@registerForActivityResult
+        }
         onScan?.let { it(text); onScan = null; return@registerForActivityResult }
         val uri = runCatching { Uri.parse(text) }.getOrNull()
         val server = uri?.getQueryParameter("server")
@@ -85,6 +97,10 @@ class MainActivity : ComponentActivity() {
         if (data.scheme == "bippic" && data.host == "connect") {
             val c = app.bippic.immich.HomePin.parseConnect(data.toString())
             if (c != null) connect.value = c else connectError.value = "That connect link is not valid (it needs an https address and a fingerprint)"
+        }
+        if (data.scheme == "bippic" && data.host == "join") {
+            val j = app.bippic.immich.JoinLink.parse(data.toString())
+            if (j != null) join.value = j else connectError.value = "That invite is not valid (it needs an https address and a code)"
         }
     }
 }

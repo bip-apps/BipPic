@@ -160,7 +160,7 @@ fun InviteFlow(open: Boolean, onClose: () -> Unit, onError: (String?) -> Unit) {
     val context = LocalContext.current
     val family = remember { Family.get(context) }
     val scope = rememberCoroutineScope()
-    var invite by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+    var invite by remember { mutableStateOf<Family.Invite?>(null) }
     if (open) InviteDialog(onDismiss = onClose) { name, role ->
         onClose()
         scope.launch {
@@ -168,15 +168,18 @@ fun InviteFlow(open: Boolean, onClose: () -> Unit, onError: (String?) -> Unit) {
                 .onSuccess { invite = it }.onFailure { onError(it.message) }
         }
     }
-    invite?.let { (url, approved) ->
-        val qr = remember(url) { BarcodeEncoder().encodeBitmap(url, BarcodeFormat.QR_CODE, 720, 720) }
+    invite?.let { (_, qrLink, _, approved) ->
+        // One code for everyone: the invite page (their camera opens the download, or "Already have
+        // BipPic? Open it"); BipPic's own "Join with an invite" scan reads it directly too.
+        val qr = remember(qrLink) { BarcodeEncoder().encodeBitmap(qrLink, BarcodeFormat.QR_CODE, 900, 900) }
         AlertDialog(
             onDismissRequest = { invite = null },
-            title = { Text("Scan with their phone camera") },
+            title = { Text("Scan with their phone") },
             text = {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     QrImage(qr)
-                    Text("It opens a page to download BipPic. Then they tap \"Join with an invite\" and scan this code again. " +
+                    Text("With their camera: a page to download BipPic, or to open it if they have it. In BipPic: " +
+                        "\"Join with an invite\" reads this code too. " +
                         "Works once, for 2 days." + if (!approved) " You'll be asked to approve them." else "", fontSize = 13.sp)
                 }
             },
@@ -184,7 +187,7 @@ fun InviteFlow(open: Boolean, onClose: () -> Unit, onError: (String?) -> Unit) {
             dismissButton = {
                 TextButton(onClick = {
                     context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
-                        type = "text/plain"; putExtra(Intent.EXTRA_TEXT, "Join our family photos: $url")
+                        type = "text/plain"; putExtra(Intent.EXTRA_TEXT, "Join our family photos: $qrLink")
                     }, "Send the invite"))
                 }) { Text("Send as a link") }
             },
@@ -196,7 +199,7 @@ private val MaterialThemeError = Color(0xFFFF8A80)
 
 @Composable
 private fun QrImage(bmp: Bitmap) {
-    Box(Modifier.size(240.dp).clip(RoundedCornerShape(12.dp)).background(Color.White).padding(10.dp)) {
+    Box(Modifier.size(264.dp).clip(RoundedCornerShape(12.dp)).background(Color.White).padding(10.dp)) {
         Image(bmp.asImageBitmap(), "Invite QR code", Modifier.fillMaxSize())
     }
 }

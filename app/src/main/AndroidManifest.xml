@@ -59,6 +59,14 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="bippic" android:host="connect" />
             </intent-filter>
+            <!-- "Join a circle": bippic://join?s=<https server>&c=<invite code>[&fp=<sha256>], from the invite
+                 page's "Open it" button or a QR code. Nothing happens until the person confirms. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="bippic" android:host="join" />
+            </intent-filter>
         </activity>
 
         <provider

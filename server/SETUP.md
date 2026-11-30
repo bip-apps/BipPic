@@ -133,8 +133,9 @@ Check: sign out of Immich and sign in again with **"Sign in with passkey"**.
 
 1. Two keys for BipPic:
    - Immich: your avatar → **Account Settings → API Keys → New API Key**, with the permissions
-     `adminUser.create`, `adminUser.read`, `adminUser.delete`, `user.read`,
-     `person.read`, `face.read` and `asset.read` (the last three: the TV's People and Favorites rows). Copy it.
+     `adminUser.create`, `adminUser.read`, `adminUser.update`, `adminUser.delete`, `user.read`,
+     `person.read`, `face.read` and `asset.read` (`adminUser.update`: on a "Home Wi-Fi only" server, a new
+     member chooses their password; the last three: the TV's People and Favorites rows). Copy it.
    - Pocket ID: **Settings → Admin → API Keys → Add**. Copy it.
 2. Settings:
 
@@ -197,7 +198,7 @@ Your photos are only as safe as your backups. Back up, ideally every night and t
 |---|---|
 | `https://photos.example.org` doesn't open | Cloudflare: the tunnel shows **Healthy**; the hostname points to `http://immich_server:2283`. |
 | "Sign in with passkey" fails | Step 6: the four callback URLs, and the Issuer URL is exactly `https://auth.example.org`. |
-| BipPic can't create a family member, or the TV has no People row | Step 7: the Immich key has all seven permissions. |
+| BipPic can't create a family member, or the TV has no People row | Step 7: the Immich key has all eight permissions. |
 | `/family/get` shows Immich instead of BipPic | Step 7.4: the BipPic hostname with the path must be **above** the Immich one. |
 | Logs | `docker logs bippic --tail=50`, `docker logs pocket-id --tail=50` |
 

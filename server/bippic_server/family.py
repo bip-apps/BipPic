@@ -12,6 +12,7 @@ import re
 import secrets
 import threading
 import time
+import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
@@ -41,6 +42,9 @@ class FamilyConfig:
     apk_path: Optional[Path] = None     # the BipPic app to hand out with an invite
     tv_sync: bool = True                # index the family TV library in the background
     maps: Optional[object] = None       # maps.MapMaker: map images for the TVs (None = no maps)
+    # "Home Wi-Fi only" servers (self-signed certificate): its SHA-256 fingerprint, 64 lowercase hex.
+    # The app link of an invite then carries it so the phone pins exactly that certificate.
+    tls_fingerprint: Optional[str] = None
     client: httpx.Client = field(default_factory=lambda: httpx.Client(timeout=20))
 
 
@@ -52,6 +56,11 @@ class InviteIn(BaseModel):
 class JoinIn(BaseModel):
     name: str = Field(min_length=1, max_length=40)
     email: str = Field(min_length=3, max_length=120, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+class PasswordIn(BaseModel):
+    secret: str = Field(min_length=1, max_length=200)
+    password: str = Field(min_length=10, max_length=200)
 
 
 class TvStart(BaseModel):
@@ -70,11 +79,58 @@ def _h(s: str) -> str:
     return hashlib.sha256(s.encode()).hexdigest()
 
 
+def tls_fingerprint(raw: Optional[str]) -> Optional[str]:
+    """"AB:CD:..." or "abcd..." -> 64 lowercase hex characters; None when empty. A wrong value is an
+    error (better to refuse to start than to hand out links that pin the wrong certificate)."""
+    fp = (raw or "").strip().replace(":", "").lower()
+    if not fp:
+        return None
+    if not re.fullmatch(r"[0-9a-f]{64}", fp):
+        raise ValueError("BIPPIC_TLS_FINGERPRINT must be the SHA-256 of the server certificate (64 hex characters)")
+    return fp
+
+
+
+def pin_applies(server: str) -> bool:
+    """A certificate fingerprint only belongs on a link to a home IP address ("Home Wi-Fi only", the
+    installer's own certificate). A name (Tailscale, a domain) has a real certificate: pinning the home
+    one there would block the phone (owner, 2026-11-30: servers can have both kinds of access)."""
+    import ipaddress
+    host = urllib.parse.urlsplit(server if "://" in server else "https://" + server).hostname or ""
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        return False
+
+
+def qr_link(public_url: str, code: str, fingerprint: Optional[str] = None) -> str:
+    """The one QR code for everyone: the invite page (a phone camera opens it: download, or "Open it"),
+    with the certificate fingerprint in the fragment (#fp=..., never sent to the server by browsers)
+    so BipPic's own scanner can pin a "Home Wi-Fi only" server."""
+    return f"{public_url}/join/{code}" + (f"#fp={fingerprint}" if fingerprint and pin_applies(public_url) else "")
+
+
+def app_link(public_url: str, code: str, fingerprint: Optional[str] = None) -> str:
+    """The link that opens BipPic straight on "Join a circle" (family or public build):
+    bippic://join?s=<server>&c=<invite code>[&fp=<certificate sha256>]."""
+    link = f"bippic://join?s={urllib.parse.quote(public_url, safe='')}&c={urllib.parse.quote(code, safe='')}"
+    return link + (f"&fp={fingerprint}" if fingerprint and pin_applies(public_url) else "")
+
+
 def family_router(db: Database, cfg: FamilyConfig) -> APIRouter:
     r = APIRouter()
     who_cache: dict[str, tuple[float, dict]] = {}
     join_hits: dict[str, list[float]] = {}
     lock = threading.Lock()
+
+    def limit(key: str) -> None:
+        """At most 10 tries an hour per caller (and per kind of request)."""
+        with lock:
+            hits = [t for t in join_hits.get(key, []) if time.monotonic() - t < 3600]
+            if len(hits) >= 10:
+                raise HTTPException(429, "Too many tries, wait an hour")
+            join_hits[key] = hits + [time.monotonic()]
 
     # ----- upstream calls -----
 
@@ -144,6 +200,7 @@ def family_router(db: Database, cfg: FamilyConfig) -> APIRouter:
         existing = immich_user_by_email(email)
         if existing is not None:
             immich_id = existing["id"]
+            c.execute("UPDATE join_requests SET linked_existing = 1 WHERE id = ?", (req["id"],))
         else:
             resp = immich("POST", "/api/admin/users", json={
                 "email": email, "name": req["name"], "password": secrets.token_urlsafe(32),
@@ -177,7 +234,9 @@ def family_router(db: Database, cfg: FamilyConfig) -> APIRouter:
         with db.tx() as c:
             c.execute("INSERT INTO invites (code_hash, inviter_id, name, role, approved, expires_at, used, created_at) "
                       "VALUES (?,?,?,?,?,?,0,?)", (_h(code), m["immich_id"], body.name.strip(), body.role, approved, expires, now()))
-        return {"url": f"{cfg.public_url}/join/{code}", "approved": bool(approved), "expires_at": expires}
+        return {"url": f"{cfg.public_url}/join/{code}", "app_link": app_link(cfg.public_url, code, cfg.tls_fingerprint),
+                "qr_link": qr_link(cfg.public_url, code, cfg.tls_fingerprint),
+                "approved": bool(approved), "expires_at": expires}
 
     def live_invite(c, code: str):
         inv = c.execute("SELECT * FROM invites WHERE code_hash = ?", (_h(code),)).fetchone()
@@ -194,14 +253,17 @@ def family_router(db: Database, cfg: FamilyConfig) -> APIRouter:
             inviter = c.execute("SELECT name FROM members WHERE immich_id = ?", (inv["inviter_id"],)).fetchone()
         who = html.escape(inviter["name"] if inviter else "Your family")
         name = html.escape(inv["name"])
+        open_app = html.escape(app_link(cfg.public_url, code, cfg.tls_fingerprint))
         return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Join BipPic</title>
 <style>body{{margin:0;background:#0B0F14;color:#E8EDF3;font:16px/1.5 system-ui,sans-serif}}
 main{{max-width:480px;margin:0 auto;padding:40px 22px}}h1{{font-size:30px;margin:0 0 8px}}
 p{{color:#9AA7B5}}a.b{{display:block;text-align:center;background:#8AB4FF;color:#0B0F14;font-weight:600;
-padding:16px;border-radius:16px;text-decoration:none;margin:24px 0}}ol{{padding-left:20px}}li{{margin:8px 0}}</style></head>
+padding:16px;border-radius:16px;text-decoration:none;margin:24px 0}}
+a.o{{background:none;color:#8AB4FF;border:1px solid #8AB4FF;margin-top:-8px}}ol{{padding-left:20px}}li{{margin:8px 0}}</style></head>
 <body><main><h1>Hi {name}</h1><p>{who} invites you to the family photos, kept on the family's own server.</p>
 <a class="b" href="/join/{html.escape(code)}/BipPic.apk">Download BipPic</a>
+<a class="b o" href="{open_app}">Already have BipPic? Open it</a>
 <ol><li>Open the downloaded file and allow installing it (Android asks once).</li>
 <li>Open BipPic, tap <b>Join with an invite</b> and scan the same QR code again.</li>
 <li>Create your profile and your passkey (your fingerprint or face, no password).</li></ol>
@@ -217,12 +279,7 @@ padding:16px;border-radius:16px;text-decoration:none;margin:24px 0}}ol{{padding-
 
     @r.post("/join/{code}")
     def join(code: str, body: JoinIn, request: Request):
-        ip = request.client.host if request.client else "?"
-        with lock:
-            hits = [t for t in join_hits.get(ip, []) if time.monotonic() - t < 3600]
-            if len(hits) >= 10:
-                raise HTTPException(429, "Too many tries, wait an hour")
-            join_hits[ip] = hits + [time.monotonic()]
+        limit(request.client.host if request.client else "?")
         email = body.email.strip().lower()
         secret = secrets.token_urlsafe(24)
         with db.tx() as c:
@@ -255,6 +312,34 @@ padding:16px;border-radius:16px;text-decoration:none;margin:24px 0}}ol{{padding-
                                json={"ttl": SETUP_LINK_SECONDS}).json()["token"]
                 out["setup_url"] = f"{cfg.pocket_public_url}/lc/{token}"
         return out
+
+    @r.post("/join/requests/{rid}/password")
+    def join_password(rid: int, body: PasswordIn, request: Request):
+        """"Home Wi-Fi only" circles (no passkeys there): the approved person chooses their password,
+        once, within 2 days of the approval. Only for a photo account BipPic made for them: an account
+        that existed before keeps its own password (a join request must never take one over)."""
+        limit("pw:" + (request.client.host if request.client else "?"))
+        with db.tx() as c:
+            req = c.execute("SELECT * FROM join_requests WHERE id = ?", (rid,)).fetchone()
+            if req is None or req["poll_hash"] != _h(body.secret):
+                raise HTTPException(404, "unknown request")
+            if req["status"] != "approved":
+                raise HTTPException(409, "Not approved (yet)")
+            if req["setup_done"]:
+                raise HTTPException(409, "Your sign-in is already set up. Sign in, or ask the admin to reset it.")
+            if req["linked_existing"]:
+                raise HTTPException(409, "You already had an account here: sign in with its own password.")
+            if (req["decided_at"] or 0) + INVITE_HOURS * 3600 < now():
+                raise HTTPException(410, "Too late to choose a password here. Ask the admin for a new invite.")
+            resp = immich("PUT", f"/api/admin/users/{req['immich_id']}",
+                          json={"password": body.password, "shouldChangePassword": False})
+            if resp.status_code == 403:
+                raise HTTPException(503, "The family admin must add the permission adminUser.update to BipPic's "
+                                         "Immich API key (Immich: Account Settings > API Keys).")
+            if resp.status_code >= 400:
+                raise HTTPException(502, f"photo server: HTTP {resp.status_code}")
+            c.execute("UPDATE join_requests SET setup_done = 1 WHERE id = ?", (rid,))
+        return {"ok": True, "email": req["email"]}
 
     @r.post("/join/requests/{rid}/done")
     def join_done(rid: int, secret: str):

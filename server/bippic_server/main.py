@@ -23,7 +23,7 @@ from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from .db import Database, now
-from .family import FamilyConfig, family_router
+from .family import FamilyConfig, family_router, tls_fingerprint
 from .public_get import public_get_router
 from .maps import MapMaker
 
@@ -637,5 +637,7 @@ def build_app() -> FastAPI:
             admin_email=env.get("BIPPIC_ADMIN_EMAIL", ""),
             apk_path=apk,
             maps=MapMaker(Path(env.get("BIPPIC_DATA", "/data")) / "maptiles"),
+            # "Home Wi-Fi only" server: the certificate fingerprint put in the invites' app links.
+            tls_fingerprint=tls_fingerprint(env.get("BIPPIC_TLS_FINGERPRINT")),
         )
     return create_app(Path(env.get("BIPPIC_DATA", "/data")), env.get("BIPPIC_ADMIN_TOKEN", ""), family)

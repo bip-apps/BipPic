@@ -23,20 +23,19 @@ def test_friends_page_offers_only_the_public_files(tmp_path: Path):
     assert c.get("/family/get/version.json").status_code == 404
 
 
-def test_server_kits_and_guides_are_offered_together(tmp_path: Path):
+def test_friends_page_points_to_the_public_apps_and_bip_home(tmp_path: Path):
+    """Others get the public apps (github.com/bip-apps) and the bip-home installer (owner, 2026-11-30)."""
     app = create_app(tmp_path, "admin-token-that-is-long-enough-123456")
     c = TestClient(app)
     pub = tmp_path / "app" / "public"
     pub.mkdir(parents=True)
-    (pub / "BipPlay-server-kit.zip").write_bytes(b"zip")
-    assert "<h2>Your own server</h2>" not in c.get("/family/get").text            # no guide yet: not offered
-    (pub / "BipPlay-server-guide.html").write_text("<h1>Guide</h1>")
+    (pub / "BipPlay.apk").write_bytes(b"apk")
+    (pub / "Household.apk").write_bytes(b"any other file: never offered here")   # only the listed public apps
     page = c.get("/family/get").text
-    assert "/family/get/BipPlay-server-guide.html" in page and "/family/get/BipPlay-server-kit.zip" in page
-    g = c.get("/family/get/BipPlay-server-guide.html")
-    assert g.status_code == 200 and g.headers["content-type"].startswith("text/html")
-    assert c.get("/family/get/BipPlay-server-kit.zip").headers["content-type"] == "application/zip"
-    assert c.get("/family/get/other.html").status_code == 404
+    assert "/family/get/BipPlay.apk" in page and "Household" not in page
+    assert "raw.githubusercontent.com/bip-apps/bip-home/main/install.sh" in page and "github.com/bip-apps" in page
+    assert c.get("/family/get/Household.apk").status_code == 404
+    assert c.get("/family/get/BipPlay.apk").headers["content-type"] == "application/vnd.android.package-archive"
 
 
 def test_family_needs_its_own_addresses(monkeypatch):

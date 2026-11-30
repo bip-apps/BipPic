@@ -21,6 +21,8 @@ class Fakes:
         self.deleted_immich = []
         self.pocket_users = {}
         self.tokens = []
+        self.updated_immich = []          # (user id, body) of PUT /api/admin/users/{id}
+        self.update_allowed = True        # False: the API key lacks adminUser.update
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         url = str(request.url)
@@ -39,6 +41,11 @@ class Fakes:
                 return httpx.Response(201, json={"id": uid})
             if path == "/api/admin/users" and request.method == "GET":
                 return httpx.Response(200, json=[u for k, u in self.immich_users.items() if k != "immich-admin-secret"])
+            if path.startswith("/api/admin/users/") and request.method == "PUT":
+                if not self.update_allowed:
+                    return httpx.Response(403, json={"message": "Missing required permission: adminUser.update"})
+                self.updated_immich.append((path.rsplit("/", 1)[1], body))
+                return httpx.Response(200, json={})
             if path.startswith("/api/admin/users/") and request.method == "DELETE":
                 self.deleted_immich.append(path.rsplit("/", 1)[1])
                 return httpx.Response(200, json={})
@@ -232,3 +239,102 @@ def test_someone_with_an_existing_photo_account_is_linked_after_the_admin_says_y
     inv2 = client.post("/family/invites", json={"name": "Samira", "role": "adult"}, headers=h(ADMIN_KEY)).json()
     assert join(client, code_of(inv2["url"]), "Samira", "samira@example.org").status_code == 409  # already in
     assert len(fakes.pocket_users) == before
+
+
+def test_invite_gives_an_app_link_and_the_page_offers_to_open_the_app(env):
+    client, _ = env
+    inv = client.post("/family/invites", json={"name": "Lina", "role": "adult"}, headers=h(ADMIN_KEY)).json()
+    code = code_of(inv["url"])
+    assert inv["app_link"] == f"bippic://join?s=https%3A%2F%2Fphotos.example.org&c={code}"
+    assert inv["qr_link"] == inv["url"] == f"https://photos.example.org/join/{code}"        # no fingerprint, no fragment
+    page = client.get(f"/join/{code}").text
+    assert "Already have BipPic? Open it" in page
+    assert f'href="bippic://join?s=https%3A%2F%2Fphotos.example.org&amp;c={code}"' in page
+
+
+def test_home_wifi_only_server_puts_its_certificate_fingerprint_in_the_app_link(tmp_path):
+    from bippic_server.family import app_link, tls_fingerprint
+    fp = "AB:" * 31 + "CD"
+    assert tls_fingerprint(fp) == "ab" * 31 + "cd"
+    assert tls_fingerprint("") is None and tls_fingerprint(None) is None
+    with pytest.raises(ValueError):
+        tls_fingerprint("abc")
+    with pytest.raises(ValueError):
+        tls_fingerprint("z" * 64)
+    fakes = Fakes()
+    cfg = FamilyConfig(immich_url="http://immich", immich_admin_key="immich-admin-secret", pocket_url="http://pocket",
+                       pocket_api_key="pocket-secret", pocket_public_url="https://auth.example.org",
+                       public_url="https://192.168.1.20:8443", admin_email="Massi@example.org", tv_sync=False,
+                       tls_fingerprint=tls_fingerprint(fp),
+                       client=httpx.Client(transport=httpx.MockTransport(fakes.handler)))
+    client = TestClient(create_app(tmp_path, "a" * 40, cfg))
+    inv = client.post("/family/invites", json={"name": "Lina", "role": "adult"}, headers=h(ADMIN_KEY)).json()
+    code = code_of(inv["url"])
+    assert inv["app_link"] == f"bippic://join?s=https%3A%2F%2F192.168.1.20%3A8443&c={code}&fp={'ab' * 31}cd"
+    assert inv["qr_link"] == f"https://192.168.1.20:8443/join/{code}#fp={'ab' * 31}cd"
+    assert inv["url"] == f"https://192.168.1.20:8443/join/{code}"
+    assert app_link("https://x.org", "a-b_c") == "bippic://join?s=https%3A%2F%2Fx.org&c=a-b_c"
+    assert f"&amp;fp={'ab' * 31}cd" in client.get(f"/join/{code}").text
+
+
+def test_approved_person_chooses_a_password_once(env):
+    """"Home Wi-Fi only" circles have no passkeys: the approved person sets their own password."""
+    client, fakes = env
+    client.get("/family/me", headers=h(ADMIN_KEY))
+    # Someone a member invited: pending until the admin says yes.
+    code = code_of(client.post("/family/invites", json={"name": "Yanis", "role": "adult"}, headers=h(ADMIN_KEY)).json()["url"])
+    join(client, code, "Yanis", "yanis@example.org")
+    ykey = next(k for k, u in fakes.immich_users.items() if u["email"] == "yanis@example.org")
+    inv = client.post("/family/invites", json={"name": "Lina", "role": "adult"}, headers=h(ykey)).json()
+    r = join(client, code_of(inv["url"])).json()
+    rid, secret = r["request_id"], r["secret"]
+    pw = lambda s=secret, p="a long password": client.post(f"/join/requests/{rid}/password", json={"secret": s, "password": p})
+    assert pw().status_code == 409                                      # not approved yet
+    client.post(f"/family/requests/{rid}/approve", headers=h(ADMIN_KEY))
+    assert pw(s="wrong").status_code == 404
+    assert pw(p="short").status_code == 422                             # at least 10 characters
+    fakes.update_allowed = False
+    res = pw()
+    assert res.status_code == 503 and "adminUser.update" in res.json()["detail"]
+    fakes.update_allowed = True
+    res = pw()
+    assert res.status_code == 200 and res.json()["email"] == "lina@example.org"
+    lina_id = next(u["id"] for u in fakes.immich_users.values() if u["email"] == "lina@example.org")
+    assert fakes.updated_immich == [(lina_id, {"password": "a long password", "shouldChangePassword": False})]
+    assert pw(p="another long one").status_code == 409                  # once only
+    assert len(fakes.updated_immich) == 1
+    assert "setup_url" not in client.get(f"/join/requests/{rid}?secret={secret}").json()
+
+
+def test_password_never_replaces_an_existing_account_or_comes_too_late(env):
+    client, fakes = env
+    client.get("/family/me", headers=h(ADMIN_KEY))
+    fakes.immich_users["samira-own-key"] = {"id": "u-samira", "email": "samira@example.org", "name": "Samira",
+                                             "isAdmin": False}
+    inv = client.post("/family/invites", json={"name": "Samira", "role": "adult"}, headers=h(ADMIN_KEY)).json()
+    r = join(client, code_of(inv["url"]), "Samira", "samira@example.org").json()
+    client.post(f"/family/requests/{r['request_id']}/approve", headers=h(ADMIN_KEY))
+    res = client.post(f"/join/requests/{r['request_id']}/password", json={"secret": r["secret"], "password": "x" * 12})
+    assert res.status_code == 409 and fakes.updated_immich == []
+    # Approved more than 2 days ago: too late.
+    inv = client.post("/family/invites", json={"name": "Lina", "role": "adult"}, headers=h(ADMIN_KEY)).json()
+    r = join(client, code_of(inv["url"])).json()
+    from bippic_server import family as fam
+    old = fam.now
+    try:
+        fam.now = lambda: old() + 3 * 24 * 3600
+        res = client.post(f"/join/requests/{r['request_id']}/password", json={"secret": r["secret"], "password": "x" * 12})
+    finally:
+        fam.now = old
+    assert res.status_code == 410 and fakes.updated_immich == []
+
+
+
+def test_the_pin_only_goes_on_links_to_a_home_ip_address():
+    """Home Wi-Fi AND Tailscale/domain on one server: never pin the home certificate on a named address."""
+    from bippic_server.family import app_link, qr_link
+    fp = "cd" * 32
+    assert qr_link("https://192.168.1.20:7444", "CODE", fp).endswith(f"#fp={fp}")
+    assert f"&fp={fp}" in app_link("https://192.168.1.20:7444", "CODE", fp)
+    assert "#fp=" not in qr_link("https://photos.example.org", "CODE", fp)
+    assert "&fp=" not in app_link("https://home.tail1234.ts.net:8443", "CODE", fp)

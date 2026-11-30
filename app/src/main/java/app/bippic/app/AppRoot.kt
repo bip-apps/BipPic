@@ -54,6 +54,7 @@ import app.bippic.backup.LibraryBackupWorker
 import app.bippic.immich.Family
 import app.bippic.immich.HomePin
 import app.bippic.immich.Immich
+import app.bippic.immich.JoinLink
 import app.bippic.library.Item
 import app.bippic.library.Library
 import app.bippic.storage.SmartDownloadWorker
@@ -91,6 +92,7 @@ fun AppRoot(activity: MainActivity) {
             if (!signedIn) androidx.compose.runtime.key(connectTick) { SignInScreen(activity, immich) { signedIn = true } }
             else Main(activity) { signedIn = false }
             ConnectDialog(activity, immich, signedIn) { connectTick++ }
+            JoinDialog(activity, immich, signedIn) { connectTick++ }
         }
     }
 }
@@ -153,6 +155,77 @@ private fun ConnectDialog(activity: MainActivity, immich: Immich, signedIn: Bool
     )
 }
 
+/**
+ * "Join the circle at photos.example.org?" for an invite (bippic://join link, invite QR code or a
+ * typed code). Nothing is changed before the OK; then this phone uses that server (and, for a
+ * "Home Wi-Fi only" one, trusts exactly the certificate the invite names) and the profile form opens.
+ * Signed in to another server: never switches silently, the person must sign out first.
+ */
+@Composable
+private fun JoinDialog(activity: MainActivity, immich: Immich, signedIn: Boolean, onReady: () -> Unit) {
+    val j = activity.join.value ?: return
+    val family = remember { Family.get(activity) }
+    val sameServer = (listOf(immich.tailscaleUrl) + immich.internetUrls).mapNotNull { HomePin.hostOf(it) }.contains(j.host)
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = { activity.join.value = null },
+        title = {
+            Text(when {
+                signedIn && sameServer -> "You're already in this circle"
+                signedIn -> "Another circle"
+                else -> "Join the circle at ${j.host}?"
+            })
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(j.base, fontWeight = FontWeight.SemiBold)
+                when {
+                    signedIn && sameServer -> Text("This phone is already signed in to this circle. The invite stays unused: " +
+                        "give it to the person it's meant for.")
+                    signedIn -> Text("This phone is signed in to another circle. To join this one, sign out first " +
+                        "(Settings), then open the invite again.")
+                    else -> {
+                        Text("You'll give your name and email, then the circle's admin approves you.")
+                        j.fingerprint?.let { fp ->
+                            Text("Home (pinned certificate): BipPic will trust only this server's own certificate, fingerprint " +
+                                "${fp.take(16)}…${fp.takeLast(8)}. Only join a circle you know.", fontSize = 12.sp, color = Palette.muted)
+                        }
+                        if (family.pendingJoin) Text("This replaces the request you're waiting on.", fontSize = 12.sp, color = Palette.muted)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (!signedIn) TextButton(onClick = {
+                val result = runCatching { family.forgetJoin(); family.useServerOf(j) }
+                activity.join.value = null
+                result.onSuccess { activity.joinConfirmed.value = j; onReady() }
+                    .onFailure { activity.connectError.value = it.message ?: "Something went wrong" }
+            }) { Text("Join") }
+        },
+        dismissButton = { TextButton(onClick = { activity.join.value = null }) { Text(if (signedIn) "OK" else "Cancel") } },
+    )
+}
+
+/** "Type a code": the circle's address and the invite code (or the whole invite link pasted). */
+@Composable
+private fun TypeACode(busy: Boolean, onJoin: (JoinLink.Join) -> Unit, onError: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    var address by remember { mutableStateOf("") }
+    var code by remember { mutableStateOf("") }
+    TextButton(onClick = { open = !open }, modifier = Modifier.fillMaxWidth()) { Text(if (open) "Hide" else "Type a code") }
+    if (!open) return
+    OutlinedTextField(address, { address = it.trim() }, label = { Text("Circle address") },
+        placeholder = { Text("photos.example.org") }, singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.fillMaxWidth())
+    OutlinedTextField(code, { code = it.trim() }, label = { Text("Invite code (or the whole link)") }, singleLine = true,
+        modifier = Modifier.fillMaxWidth())
+    Button(enabled = !busy && code.isNotBlank(), modifier = Modifier.fillMaxWidth(), onClick = {
+        val j = JoinLink.fromTyped(address, code)
+        if (j == null) onError("Check the address (https only) and the code: the code is the end of the invite link, after /join/")
+        else onJoin(j)
+    }) { Text("Continue") }
+}
+
 @Composable
 private fun SignInScreen(activity: MainActivity, immich: Immich, onDone: () -> Unit) {
     val family = remember { Family.get(activity) }
@@ -163,7 +236,7 @@ private fun SignInScreen(activity: MainActivity, immich: Immich, onDone: () -> U
     var showPassword by remember { mutableStateOf(pinnedHome) }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    var join by remember { mutableStateOf<Family.Join?>(null) }
+    var join by remember { mutableStateOf<JoinLink.Join?>(null) }
     var waiting by remember { mutableStateOf(family.pendingJoin) }
     var advanced by remember { mutableStateOf(false) }
     var tailscale by remember { mutableStateOf(immich.tailscaleUrl) }
@@ -186,6 +259,12 @@ private fun SignInScreen(activity: MainActivity, immich: Immich, onDone: () -> U
         }
     }
 
+    // An invite the person just said OK to (JoinDialog): straight to the profile form.
+    val confirmed = activity.joinConfirmed.value
+    LaunchedEffect(confirmed) {
+        if (confirmed != null) { activity.joinConfirmed.value = null; join = confirmed; waiting = false }
+    }
+
     // Back from the passkey page.
     val callback = activity.oauthCallback.value
     LaunchedEffect(callback) {
@@ -206,7 +285,25 @@ private fun SignInScreen(activity: MainActivity, immich: Immich, onDone: () -> U
             Text("BipPic", style = MaterialTheme.typography.displaySmall)
         }
         when {
-            waiting -> JoinWaiting(activity, family, onPasskeyReady = { startPasskey() }, onCancel = { family.forgetJoin(); waiting = false })
+            waiting -> JoinWaiting(activity, family, pinnedHome, busy, onPasskeyReady = { startPasskey() },
+                onChoosePassword = { chosen ->
+                    run {
+                        withContext(Dispatchers.IO) {
+                            val mail = family.choosePassword(chosen)
+                            immich.signIn(mail, chosen)
+                            family.forgetJoin()
+                        }
+                        onDone()
+                    }
+                },
+                onPassword = {
+                    run {
+                        email = family.joinEmail
+                        withContext(Dispatchers.IO) { family.joinFinished() }
+                        waiting = false; showPassword = true
+                    }
+                },
+                onCancel = { family.forgetJoin(); waiting = false })
             join != null -> JoinForm(busy, onSend = { name, mail ->
                 val j = join!!
                 run {
@@ -223,9 +320,10 @@ private fun SignInScreen(activity: MainActivity, immich: Immich, onDone: () -> U
                 OutlinedButton(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = {
                     activity.scan({ text ->
                         val j = family.parseInvite(text)
-                        if (j == null) error = "That's not a BipPic invite" else join = j
+                        if (j == null) error = "That's not a BipPic invite" else activity.join.value = j
                     }, "Scan the invite QR code")
                 }) { Text("Join with an invite") }
+                TypeACode(busy, onJoin = { activity.join.value = it }, onError = { error = it })
                 var address by remember { mutableStateOf("") }
                 OutlinedTextField(address, { address = it.trim() }, label = { Text("Server address") },
                     placeholder = { Text("photos.example.org") }, singleLine = true,
@@ -257,9 +355,10 @@ private fun SignInScreen(activity: MainActivity, immich: Immich, onDone: () -> U
                 OutlinedButton(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = {
                     activity.scan({ text ->
                         val j = family.parseInvite(text)
-                        if (j == null) error = "That's not a BipPic invite" else join = j
+                        if (j == null) error = "That's not a BipPic invite" else activity.join.value = j
                     }, "Scan the invite QR code")
                 }) { Text("Join with an invite") }
+                TypeACode(busy, onJoin = { activity.join.value = it }, onError = { error = it })
                 TextButton(onClick = { showPassword = !showPassword }) { Text(if (showPassword) "Hide password sign-in" else "Use a password instead") }
                 if (showPassword) {
                     OutlinedTextField(email, { email = it }, label = { Text("Email") }, singleLine = true,
@@ -306,7 +405,8 @@ private fun JoinForm(busy: Boolean, onSend: (String, String) -> Unit, onCancel: 
 }
 
 @Composable
-private fun JoinWaiting(activity: MainActivity, family: Family, onPasskeyReady: () -> Unit, onCancel: () -> Unit) {
+private fun JoinWaiting(activity: MainActivity, family: Family, pinnedHome: Boolean, busy: Boolean, onPasskeyReady: () -> Unit,
+                        onChoosePassword: (String) -> Unit, onPassword: () -> Unit, onCancel: () -> Unit) {
     var status by remember { mutableStateOf("pending") }
     var setupUrl by remember { mutableStateOf<String?>(null) }
     var passkeyMade by remember { mutableStateOf(false) }
@@ -330,7 +430,11 @@ private fun JoinWaiting(activity: MainActivity, family: Family, onPasskeyReady: 
         }
         else -> {
             Text("You're in!", fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-            if (!passkeyMade) {
+            if (pinnedHome) {
+                // "Home Wi-Fi only" circle: passkeys need a real domain or Tailscale, so it's a password here.
+                ChoosePassword(busy, onChoosePassword)
+                TextButton(onClick = onPassword) { Text("I already have a password") }
+            } else if (!passkeyMade) {
                 Text("Now create your passkey: your phone will ask for your fingerprint or face. No password to remember.", color = Palette.muted)
                 Button(enabled = setupUrl != null, modifier = Modifier.fillMaxWidth(), onClick = {
                     setupUrl?.let { activity.openPage(it); passkeyMade = true }
@@ -342,6 +446,26 @@ private fun JoinWaiting(activity: MainActivity, family: Family, onPasskeyReady: 
             }
         }
     }
+}
+
+/** "Home Wi-Fi only" circle: the approved person chooses their password (twice, show/hide). */
+@Composable
+private fun ChoosePassword(busy: Boolean, onChoose: (String) -> Unit) {
+    var pass by remember { mutableStateOf("") }
+    var again by remember { mutableStateOf("") }
+    var show by remember { mutableStateOf(false) }
+    Text("Choose your password", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+    Text("This circle is a home server: you sign in with a password (at least 10 characters). " +
+        "BipPic keeps only a key for this phone, never the password.", color = Palette.muted)
+    val hide = if (show) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation()
+    OutlinedTextField(pass, { pass = it }, label = { Text("Password") }, singleLine = true, visualTransformation = hide,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth())
+    OutlinedTextField(again, { again = it }, label = { Text("Same password again") }, singleLine = true, visualTransformation = hide,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth())
+    TextButton(onClick = { show = !show }) { Text(if (show) "Hide" else "Show") }
+    if (again.isNotEmpty() && again != pass) Text("The two are not the same", color = MaterialTheme.colorScheme.error)
+    Button(enabled = !busy && pass.length >= 10 && pass == again, modifier = Modifier.fillMaxWidth(),
+        onClick = { onChoose(pass) }) { Text(if (busy) "Signing in…" else "Save and sign in") }
 }
 
 @Composable
