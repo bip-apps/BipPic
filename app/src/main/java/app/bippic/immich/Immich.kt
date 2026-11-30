@@ -143,6 +143,9 @@ class Immich private constructor(private val context: Context) {
         return o.getString("id") to o.getString("status")
     }
 
+    /** The HTTP client for streaming from Immich (videos): same TLS rules, pinned certificate included. */
+    val httpClient: OkHttpClient get() = client
+
     val currentPath: Path? get() = route?.path
     /** The last address that worked (no network call: safe on the main thread). */
     val cachedBase: String get() = route?.base ?: tailscaleUrl
@@ -206,7 +209,8 @@ class Immich private constructor(private val context: Context) {
         )
 
         private val JSON = "application/json".toMediaType()
-        private val client = OkHttpClient.Builder()
+        // Every client here enforces a pinned certificate for a "Home Wi-Fi only" server ([HomePin]).
+        private val client = HomePin.secure(OkHttpClient.Builder())
             .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS))
             .connectTimeout(15, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
         private val quickClient = client.newBuilder()

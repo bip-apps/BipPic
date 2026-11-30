@@ -51,6 +51,14 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="bippic" android:host="oauth-callback" />
             </intent-filter>
+            <!-- "Home Wi-Fi only" server from the installer's QR code: bippic://connect?u=<https url>&fp=<sha256>.
+                 Nothing happens until the person confirms on the "Connect to …?" screen. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="bippic" android:host="connect" />
+            </intent-filter>
         </activity>
 
         <provider

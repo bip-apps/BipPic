@@ -10,6 +10,11 @@ import app.bippic.storage.SmartDownloadWorker
 class BipPicApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        // The pinned certificate of a "Home Wi-Fi only" server, before any server call.
+        app.bippic.immich.HomePin.init(this)
+        // Settle which folders backup takes before any backup run: someone who backed up before keeps
+        // every folder (and is asked once); a new person starts with the camera only.
+        app.bippic.backup.Status.folders(this)
         if (Immich.get(this).signedIn) {
             LibraryBackupWorker.schedule(this)
             SmartDownloadWorker.schedule(this)

@@ -126,6 +126,7 @@ class PhotoDream : DreamService() {
     }
 
     private suspend fun play() {
+        HomePin.init(this) // the pinned certificate of a "Home Wi-Fi only" server, before any call
         val store = TvStore(this)
         val token = store.token
         if (token == null) { caption.text = "Open BipPic on this TV to link it"; return }

@@ -69,6 +69,12 @@ android {
         checkReleaseBuilds = false
     }
 
+    // Plain JVM unit tests of pure functions (connect links, certificate pins).
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+        unitTests.all { it.useJUnitPlatform() }
+    }
+
     packaging {
         resources {
             excludes += setOf("META-INF/LICENSE*", "META-INF/NOTICE*", "META-INF/*.kotlin_module")
@@ -97,6 +103,7 @@ dependencies {
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.ui)
     implementation(libs.media3.datasource)
+    implementation(libs.media3.okhttp)     // videos through the same HTTPS client (pinned certificate for a home-only server)
     implementation(libs.coil.compose)
     implementation(libs.coroutines.android)
     implementation(libs.okhttp)
@@ -107,4 +114,11 @@ dependencies {
     // libraries; lazysodium-android's README asks for exactly these two lines.
     implementation("com.goterl:lazysodium-android:${libs.versions.lazysodium.get()}@aar")
     implementation("net.java.dev.jna:jna:${libs.versions.jna.get()}@aar")
+}
+
+// Unit tests: ./gradlew :app:testOpenDebugUnitTest
+dependencies {
+    testImplementation(platform("org.junit:junit-bom:5.14.4"))
+    testImplementation("org.junit.jupiter:junit-jupiter")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }

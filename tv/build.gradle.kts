@@ -47,6 +47,12 @@ android {
     }
     buildFeatures { compose = true; buildConfig = true }   // buildConfig: empty server addresses
     lint { abortOnError = false; checkReleaseBuilds = false }
+
+    // Plain JVM unit tests of pure functions (connect links, certificate pins).
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+        unitTests.all { it.useJUnitPlatform() }
+    }
 }
 
 kotlin {
@@ -68,4 +74,11 @@ dependencies {
     implementation(libs.media3.exoplayer)  // videos, streamed through the family server
     implementation(libs.media3.ui)
     implementation(libs.media3.okhttp)     // same HTTPS client (home-network address, certificate checks)
+}
+
+// Unit tests: ./gradlew :tv:testOpenDebugUnitTest
+dependencies {
+    testImplementation(platform("org.junit:junit-bom:5.14.4"))
+    testImplementation("org.junit.jupiter:junit-jupiter")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }

@@ -26,10 +26,10 @@ import java.util.concurrent.TimeUnit
  * Smart storage (owner idea): the phone stays light by itself, and old memories are still there
  * when wanted.
  *
- * Smart delete: local copies confirmed by the server again right before deletion (see
- * [verifiedOnServer]), older than N months or beyond a
- * budget, go to Android's trash (recoverable 30 days). Never favourites, never the last 30 days,
- * never anything not verified on the server.
+ * Free up space (owner, 2026-11-30: never by itself): the person reviews what is safely on the server
+ * ([reviewCandidates]) and approves what to remove, once; those local copies are confirmed by the server
+ * again right before deletion ([verifiedOnServer]) and go to Android's trash (recoverable 30 days).
+ * The old automatic "Smart delete" is gone: an approval never carries over to later.
  *
  * Smart download: at home (Wi-Fi + charging), predict what this person will want soon and keep
  * a sharp preview of it on the phone, within a budget.
@@ -40,7 +40,9 @@ object SmartStorage {
 
     fun settings(context: Context): Settings {
         val p = context.getSharedPreferences("smart", Context.MODE_PRIVATE)
-        return Settings(p.getBoolean("delete_on", false), p.getInt("months", 6), p.getInt("keep_gb", 12),
+        // Automatic deleting was removed: switch it off for anyone who had turned it on.
+        if (p.getBoolean("delete_on", false)) p.edit().putBoolean("delete_on", false).apply()
+        return Settings(false, p.getInt("months", 6), p.getInt("keep_gb", 12),
             p.getBoolean("download_on", true), p.getInt("offline_gb", 2))
     }
 
@@ -53,6 +55,16 @@ object SmartStorage {
 
     /** True when Android lets BipPic move items to the trash without asking each time (Android 12+). */
     fun canManageMedia(context: Context): Boolean = Build.VERSION.SDK_INT >= 31 && MediaStore.canManageMedia(context)
+
+    /** What the person may choose to remove: local items already linked to a server copy, oldest first. */
+    fun reviewCandidates(context: Context, keepFavourites: Boolean, keepRecentDays: Int): List<LibraryDb.Local> {
+        val db = LibraryDb.get(context)
+        val links = db.links()
+        val recent = System.currentTimeMillis() - keepRecentDays * 86_400_000L
+        return db.local(order = "taken ASC").filter {
+            it.uri in links && !(keepFavourites && it.favourite) && (keepRecentDays <= 0 || it.taken < recent)
+        }
+    }
 
     /** What Smart delete would remove now, oldest first, and how many bytes that frees. */
     fun deleteCandidates(context: Context): Pair<List<LibraryDb.Local>, Long> {

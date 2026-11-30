@@ -112,7 +112,8 @@ class Api(baseUrl: String, private val token: String?) {
         private val JSON = "application/json".toMediaType()
         private val OCTET = "application/octet-stream".toMediaType()
 
-        private val client = OkHttpClient.Builder()
+        // Enforces a pinned certificate for a "Home Wi-Fi only" server (immich/HomePin.kt).
+        private val client = app.bippic.immich.HomePin.secure(OkHttpClient.Builder())
             .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS))   // TLS only
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(120, TimeUnit.SECONDS)

@@ -79,7 +79,11 @@ fun PhotosScreen(
         value = withContext(Dispatchers.IO) { Library.timeline(activity) }
     }
     val items = remember(all, filter) { all?.let { Library.apply(it, filter) } }
-    val onlyOnPhone = remember(all) { all.orEmpty().count { it.where == Item.Where.PHONE_ONLY } }
+    // What backup will still send: only-on-this-phone items in the chosen folders (videos, start date).
+    val backupChanges by Status.changes.collectAsState()
+    val waitingHere by produceState(0, all, backupChanges) {
+        value = withContext(Dispatchers.IO) { runCatching { Library.waiting(activity, Status.rules(activity)).size }.getOrDefault(0) }
+    }
     val scope = rememberCoroutineScope()
     var refreshing by remember { mutableStateOf(false) }
 
@@ -88,7 +92,7 @@ fun PhotosScreen(
         Column {
             if (filter == Library.Filter.ALL) all?.let { HighlightsStrip(it, version, onHighlight) }
             QuickFilters(filter, { filter = it },
-                backup = { BackupChip(version, refreshing, onlyOnPhone) { backupSheet = true } },
+                backup = { BackupChip(version, refreshing, waitingHere) { backupSheet = true } },
                 onPeople = onPeople, onPlaces = onMap)
         }
     }
@@ -151,7 +155,8 @@ fun PhotosScreen(
                 }
             }
         }
-        if (backupSheet) BackupSheet(activity, version, refreshing, onDismiss = { backupSheet = false }) {
+        BackupFolderQuestion()   // once, for people who backed up before folders could be chosen
+        if (backupSheet) BackupSheet(activity, version, refreshing, waitingHere, onDismiss = { backupSheet = false }) {
             scope.launch { refreshing = true; onRefresh(); refreshing = false }
         }
         val list = items
@@ -177,8 +182,11 @@ fun PhotosScreen(
 /** Details behind the symbol: backup, connection, space; refresh. */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-private fun BackupSheet(activity: MainActivity, version: Int, refreshing: Boolean, onDismiss: () -> Unit, onRefresh: () -> Unit) {
+private fun BackupSheet(activity: MainActivity, version: Int, refreshing: Boolean, waitingHere: Int, onDismiss: () -> Unit,
+                        onRefresh: () -> Unit) {
     val progress by Status.progress.collectAsState()
+    var settings by remember { mutableStateOf(Status.settings(activity)) }
+    var pickFolders by remember { mutableStateOf(false) }
     val immich = remember { Immich.get(activity) }
     val path by produceState<Immich.Path?>(immich.currentPath, version, refreshing) {
         value = withContext(Dispatchers.IO) { immich.route()?.path }
@@ -188,24 +196,53 @@ private fun BackupSheet(activity: MainActivity, version: Int, refreshing: Boolea
         Column(Modifier.fillMaxWidth().padding(horizontal = Gold.s5, vertical = Gold.s3).navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(Gold.s3)) {
             Text(when {
-                path == null -> "Server not reachable · backup waits"
                 progress.running && progress.pending > 0 -> "Backing up · ${progress.pending} left"
-                progress.pending > 0 -> "${progress.pending} waiting for backup"
-                else -> "Everything is backed up"
+                !settings.auto -> "Backup off"
+                path == null -> "Server not reachable · backup waits"
+                waitingHere > 0 -> "$waitingHere waiting in chosen folders"
+                else -> "Everything chosen is backed up"
             }, style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
+            if (!settings.auto && waitingHere > 0) Text("$waitingHere waiting in chosen folders", color = Palette.muted)
+            // Automatic backup on or off, right here.
+            Row(Modifier.fillMaxWidth().clickable {
+                settings = settings.copy(auto = !settings.auto); Status.saveSettings(activity, settings)
+                app.bippic.backup.LibraryBackupWorker.schedule(activity)
+            }, verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Back up automatically")
+                    Text(if (settings.auto) "New photos from the chosen folders" else "Off: tap Back up now when you want",
+                        color = Palette.muted, fontSize = 13.sp)
+                }
+                androidx.compose.material3.Switch(settings.auto, {
+                    settings = settings.copy(auto = it); Status.saveSettings(activity, settings)
+                    app.bippic.backup.LibraryBackupWorker.schedule(activity)
+                })
+            }
             Text(when (path) {
                 Immich.Path.TAILSCALE -> "Connected through your private link (Tailscale)"
                 Immich.Path.INTERNET -> "Connected through the internet"
                 null -> "No connection to your server right now"
             }, color = Palette.muted)
-            Text("%.1f GB free on this phone · Smart storage %s".format(freeGb, if (SmartStorage.settings(activity).deleteOn) "on" else "off"),
+            Text("%.1f GB free on this phone".format(freeGb),
                 color = Palette.muted)
             progress.error?.let { Text(it, color = Palette.amber) }
+            if (!settings.auto) Text(BACKUP_KEEPS, color = Palette.muted, fontSize = 13.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(Gold.s3)) {
-                androidx.compose.material3.Button(onClick = { app.bippic.backup.LibraryBackupWorker.runNow(activity); onRefresh() }) {
-                    Text(if (refreshing) "Refreshing…" else "Back up and refresh")
+                androidx.compose.material3.Button(onClick = { app.bippic.backup.LibraryBackupWorker.runNow(activity, manual = true); onRefresh() }) {
+                    Text(if (refreshing) "Refreshing…" else if (settings.auto) "Back up and refresh" else "Back up now")
                 }
+                androidx.compose.material3.OutlinedButton(onClick = { pickFolders = true }) { Text("Choose folders") }
             }
         }
     }
+    if (pickFolders) BackupFoldersDialog(
+        title = "Folders to back up",
+        intro = "Tick the folders BipPic should back up from this phone.",
+        initial = Status.folders(activity),
+        onSave = { ids ->
+            Status.saveFolders(activity, ids); pickFolders = false
+            app.bippic.backup.LibraryBackupWorker.schedule(activity)
+        },
+        onDismiss = { pickFolders = false },
+    )
 }

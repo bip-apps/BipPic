@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.OfflineBolt
 import androidx.compose.material.icons.filled.PhoneAndroid
@@ -26,6 +27,11 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.Event
+import androidx.compose.material.icons.filled.SignalCellularAlt
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -72,6 +78,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.bippic.BuildConfigInfo
 import app.bippic.MainActivity
+import app.bippic.immich.HomePin
 import app.bippic.backup.LibraryBackupWorker
 import app.bippic.backup.Status
 import app.bippic.immich.Immich
@@ -82,21 +89,31 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-fun AppSettings(activity: MainActivity, onBack: () -> Unit, runSmartDelete: () -> Unit, onSignedOut: () -> Unit,
+fun AppSettings(activity: MainActivity, onBack: () -> Unit, freeUp: (List<app.bippic.library.LibraryDb.Local>) -> Unit, onSignedOut: () -> Unit,
                 onFamily: () -> Unit = {}) {
     val immich = remember { Immich.get(activity) }
     val progress by Status.progress.collectAsState()
     var backup by remember { mutableStateOf(Status.settings(activity)) }
-    var smart by remember { mutableStateOf(SmartStorage.settings(activity)) }
     var tick by remember { mutableIntStateOf(0) }
+    var chosenFolders by remember { mutableStateOf(Status.folders(activity)) }
+    var pickFolders by remember { mutableStateOf(false) }
+    val folderList by produceState(emptyList<app.bippic.backup.BackupRules.Folder>(), chosenFolders, tick) {
+        value = withContext(Dispatchers.IO) { runCatching { LibraryDb.get(activity).folders() }.getOrDefault(emptyList()) }
+    }
+    val waitingHere by produceState(0, backup, chosenFolders, progress, tick) {
+        value = withContext(Dispatchers.IO) { runCatching { app.bippic.library.Library.waiting(activity, Status.rules(activity)).size }.getOrDefault(0) }
+    }
+    fun saveBackup(s: Status.Settings) { backup = s; Status.saveSettings(activity, s); LibraryBackupWorker.schedule(activity) }
+    var smart by remember { mutableStateOf(SmartStorage.settings(activity)) }
     var confirmSignOut by remember { mutableStateOf(false) }
+    var confirmForgetPin by remember { mutableStateOf(false) }
     var tvMessage by remember { mutableStateOf<String?>(null) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var tailscale by remember { mutableStateOf(immich.tailscaleUrl) }
     var internet by remember { mutableStateOf(immich.internetUrls.joinToString(" ")) }
 
     val candidates by produceState(0 to 0L, smart, tick) {
-        value = withContext(Dispatchers.IO) { SmartStorage.deleteCandidates(activity).let { it.first.size to it.second } }
+        value = withContext(Dispatchers.IO) { SmartStorage.reviewCandidates(activity, true, 30).let { it.size to it.sumOf { l -> l.size } } }
     }
     val offline by produceState(0L to emptyList<Pair<String, Int>>(), tick) {
         value = withContext(Dispatchers.IO) { LibraryDb.get(activity).let { it.offlineBytes() to it.offlineReasons() } }
@@ -107,6 +124,8 @@ fun AppSettings(activity: MainActivity, onBack: () -> Unit, runSmartDelete: () -
     val family = remember { app.bippic.immich.Family.get(activity) }
     var showAdvanced by remember { mutableStateOf(false) }
     var explainDelete by remember { mutableStateOf(false) }
+    var showFreeUp by remember { mutableStateOf(false) }
+    if (showFreeUp) FreeUpSpaceScreen(activity, onClose = { showFreeUp = false; tick++ }) { approved -> freeUp(approved) }
 
     Column(Modifier.fillMaxSize().background(Palette.ground).statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(start = Gold.s2, top = Gold.s2, end = Gold.s4, bottom = Gold.s2),
@@ -174,43 +193,58 @@ fun AppSettings(activity: MainActivity, onBack: () -> Unit, runSmartDelete: () -
             }
         }
 
-        Group("Backup", footer = "Videos over 95 MB wait for the private link (the internet path can't take them).") {
-            ToggleRow(Icons.Default.Wifi, Palette.blue, "Only on Wi-Fi", "Saves mobile data", backup.wifiOnly) {
-                backup = backup.copy(wifiOnly = it); Status.saveSettings(activity, backup); LibraryBackupWorker.schedule(activity)
+        Group("Backup", footer = "$BACKUP_KEEPS Videos over 95 MB wait for the private link (the internet path can't take them).") {
+            ToggleRow(Icons.Default.Sync, Palette.green, "Back up automatically",
+                if (backup.auto) "New photos from the chosen folders, by themselves" else "Off: nothing is sent until you tap Back up now",
+                backup.auto) { saveBackup(backup.copy(auto = it)) }
+            // "Selected photos only" (Android 14+): BipPic sees just those, so folders can't be backed up whole.
+            val limitedAccess = remember {
+                android.os.Build.VERSION.SDK_INT >= 34 &&
+                    androidx.core.content.ContextCompat.checkSelfPermission(activity, android.Manifest.permission.READ_MEDIA_IMAGES) !=
+                    android.content.pm.PackageManager.PERMISSION_GRANTED &&
+                    androidx.core.content.ContextCompat.checkSelfPermission(activity, android.Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) ==
+                    android.content.pm.PackageManager.PERMISSION_GRANTED
             }
+            if (limitedAccess) NavRow(Icons.Default.Lock, Palette.amber, "BipPic can only see the photos you selected",
+                "Tap to allow all photos, so whole folders can be backed up") {
+                activity.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.fromParts("package", activity.packageName, null)))
+            }
+            NavRow(Icons.Default.Folder, Palette.amber, "Folders to back up",
+                app.bippic.backup.BackupRules.summary(folderList, chosenFolders)) { pickFolders = true }
+            ToggleRow(Icons.Default.Videocam, Palette.blue, "Back up videos", if (backup.videos) "Photos and videos" else "Photos only",
+                backup.videos) { saveBackup(backup.copy(videos = it)) }
+            ToggleRow(Icons.Default.Event, Palette.blue, "Only photos taken from today on",
+                if (backup.since > 0) "Since ${java.text.DateFormat.getDateInstance().format(java.util.Date(backup.since))}; older ones stay on the phone only"
+                else "Older photos too", backup.since > 0) {
+                saveBackup(backup.copy(since = if (it) app.bippic.backup.BackupRules.startOfDay(System.currentTimeMillis()) else 0L))
+            }
+            ToggleRow(Icons.Default.Wifi, Palette.blue, "Only on Wi-Fi", "Saves mobile data", backup.wifiOnly) {
+                saveBackup(backup.copy(wifiOnly = it))
+            }
+            if (backup.wifiOnly) ToggleRow(Icons.Default.SignalCellularAlt, Palette.blue, "Use mobile data for photos",
+                "Photos go right away; videos still wait for Wi-Fi", backup.mobilePhotos) { saveBackup(backup.copy(mobilePhotos = it)) }
             ToggleRow(Icons.Default.BatteryChargingFull, Palette.green, "Only while charging", "Saves battery", backup.chargingOnly) {
-                backup = backup.copy(chargingOnly = it); Status.saveSettings(activity, backup); LibraryBackupWorker.schedule(activity)
+                saveBackup(backup.copy(chargingOnly = it))
             }
             NavRow(Icons.Default.CloudUpload, Palette.blue, "Back up now", when {
                 progress.running && progress.pending > 0 -> "Backing up… ${progress.pending} left"
                 progress.error != null -> "Paused: ${progress.error}"
-                progress.pending > 0 -> "${progress.pending} waiting"
-                else -> "Everything from this phone is on the server"
-            }) { LibraryBackupWorker.runNow(activity) }
+                waitingHere > 0 -> "$waitingHere waiting in chosen folders"
+                else -> "Everything chosen is on the server"
+            }) { LibraryBackupWorker.runNow(activity, manual = true); tick++ }
         }
 
         Group("Family TV") { Box(Modifier.padding(Gold.s4)) { FamilyTvSettings() } }
 
         Group("Phone space") {
-            ToggleRow(Icons.Default.AutoDelete, Palette.amber, "Keep the phone light", "Removes old photos the server holds", smart.deleteOn) {
-                saveSmart(smart.copy(deleteOn = it))
-            }
-            if (smart.deleteOn) Column(Modifier.padding(horizontal = Gold.s4, vertical = Gold.s3), verticalArrangement = Arrangement.spacedBy(Gold.s4)) {
-                Choice("Older than", listOf(3, 6, 12, 24), smart.olderThanMonths, { if (it < 12) "$it mo" else if (it == 12) "1 year" else "${it / 12} years" }) { saveSmart(smart.copy(olderThanMonths = it)) }
-                Choice("Keep the phone under", listOf(4, 8, 12, 24), smart.keepUnderGb, { "$it GB" }) { saveSmart(smart.copy(keepUnderGb = it)) }
-            }
-            if (Build.VERSION.SDK_INT >= 31 && !SmartStorage.canManageMedia(activity)) {
-                NavRow(Icons.Default.VerifiedUser, Palette.green, "Allow without asking each time", "One Android permission") {
-                    activity.startActivity(Intent(Settings.ACTION_REQUEST_MANAGE_MEDIA, Uri.parse("package:${activity.packageName}")))
-                }
-            }
-            NavRow(Icons.Default.CleaningServices, Palette.blue,
-                if (n > 0) "Free ${Formatter.formatShortFileSize(activity, bytes)} now" else "Nothing to free right now",
-                if (n > 0) "$n items, all safe on the server" else "Everything old is already off the phone", enabled = n > 0) { runSmartDelete(); tick++ }
+            NavRow(Icons.Default.CleaningServices, Palette.blue, "Free up space on this phone",
+                if (n > 0) "${Formatter.formatShortFileSize(activity, bytes)} in $n items are safe on the server: review and choose"
+                else "Nothing to free right now") { showFreeUp = true }
             NavRow(Icons.Default.Shield, Palette.muted, "How it stays safe", if (explainDelete) null else "Tap to read") { explainDelete = !explainDelete }
-            if (explainDelete) Text("BipPic removes from this phone only what the server confirms it holds, checked file by file right " +
-                "before removing. If the server can't be reached, nothing is removed. Always kept: favourites and the last 30 days. " +
-                "Removed items stay in Android's trash for 30 days.", style = MaterialTheme.typography.bodySmall, color = Palette.muted,
+            if (explainDelete) Text("BipPic never removes anything by itself. You choose what to remove and approve it, " +
+                "and that approval covers only those items, that time. Right before removing, BipPic checks each file with the " +
+                "server; anything not confirmed stays. Removed items stay in Android's trash for 30 days.", style = MaterialTheme.typography.bodySmall, color = Palette.muted,
                 modifier = Modifier.padding(start = 68.dp, end = Gold.s4, bottom = Gold.s4))
         }
 
@@ -241,6 +275,10 @@ fun AppSettings(activity: MainActivity, onBack: () -> Unit, runSmartDelete: () -
                     tick++
                 }) { Text("Save and test") }
             }
+            // "Home Wi-Fi only" server: say plainly how this phone trusts it, and let the pin be forgotten.
+            val pin = remember(tick) { (listOf(immich.tailscaleUrl) + immich.internetUrls).firstNotNullOfOrNull { HomePin.pinForUrl(it) } }
+            if (pin != null) NavRow(Icons.Default.Lock, Palette.muted, "Connection: Home (pinned certificate)",
+                "Only this server's own certificate is trusted (${pin.take(16)}…). Tap to forget it") { confirmForgetPin = true }
             NavRow(Icons.AutoMirrored.Filled.Logout, Color(0xFFFF8A80), "Sign out of this phone", null, danger = true) { confirmSignOut = true }
         }
 
@@ -250,6 +288,21 @@ fun AppSettings(activity: MainActivity, onBack: () -> Unit, runSmartDelete: () -
         Spacer(Modifier.height(Gold.s6))
     }
     }
+    if (pickFolders) BackupFoldersDialog(
+        title = "Folders to back up",
+        intro = "Tick the folders BipPic should back up from this phone.",
+        initial = chosenFolders,
+        onSave = { ids -> Status.saveFolders(activity, ids); chosenFolders = ids; pickFolders = false; LibraryBackupWorker.schedule(activity) },
+        onDismiss = { pickFolders = false },
+    )
+    if (confirmForgetPin) AlertDialog(
+        onDismissRequest = { confirmForgetPin = false },
+        title = { Text("Forget the certificate?") },
+        text = { Text("BipPic will stop reaching your home server until you scan its QR code again " +
+            "(the BipPic home installer shows it). Do this when the server got a new certificate.") },
+        confirmButton = { TextButton(onClick = { confirmForgetPin = false; HomePin.forget(); tick++ }) { Text("Forget") } },
+        dismissButton = { TextButton(onClick = { confirmForgetPin = false }) { Text("Cancel") } },
+    )
     if (confirmSignOut) AlertDialog(
         onDismissRequest = { confirmSignOut = false },
         title = { Text("Sign out?") },

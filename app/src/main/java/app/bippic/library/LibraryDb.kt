@@ -8,18 +8,19 @@ import android.database.sqlite.SQLiteOpenHelper
 /**
  * This phone's view of the library:
  * - remote: the Immich timeline (refreshed month by month when counts change)
- * - local: photos/videos on this phone (MediaStore), with their SHA-1 once computed
+ * - local: photos/videos on this phone (MediaStore), with their folder and their SHA-1 once computed
  * - link: which local item is safely on the server (verified by Immich's checksum)
  * - offline: server items kept ready on this phone by Smart download
  * - views: what this person opens, to predict what they will want next
  */
-class LibraryDb private constructor(context: Context) : SQLiteOpenHelper(context, "library.db", null, 2) {
+class LibraryDb private constructor(context: Context) : SQLiteOpenHelper(context, "library.db", null, 3) {
 
     data class Remote(val id: String, val taken: Long, val isVideo: Boolean, val durationMs: Long, val favourite: Boolean,
                       val ratio: Float, val city: String?, val country: String?)
 
     data class Local(val uri: String, val name: String, val mime: String, val taken: Long, val modified: Long,
-                     val size: Long, val durationMs: Long, val favourite: Boolean, val width: Int = 0, val height: Int = 0) {
+                     val size: Long, val durationMs: Long, val favourite: Boolean, val width: Int = 0, val height: Int = 0,
+                     val folderId: String? = null, val folderName: String? = null, val relPath: String? = null) {
         /** Width / height as shown (0 when unknown). */
         val ratio: Float get() = if (width > 0 && height > 0) width.toFloat() / height else 0f
     }
@@ -33,7 +34,8 @@ class LibraryDb private constructor(context: Context) : SQLiteOpenHelper(context
         db.execSQL("CREATE TABLE buckets (bucket TEXT PRIMARY KEY, count INTEGER NOT NULL)")
         db.execSQL("""CREATE TABLE local (uri TEXT PRIMARY KEY, name TEXT NOT NULL, mime TEXT NOT NULL, taken INTEGER NOT NULL,
             modified INTEGER NOT NULL, size INTEGER NOT NULL, duration INTEGER NOT NULL, favourite INTEGER NOT NULL,
-            sha1 TEXT, seen INTEGER NOT NULL DEFAULT 0, w INTEGER NOT NULL DEFAULT 0, h INTEGER NOT NULL DEFAULT 0)""")
+            sha1 TEXT, seen INTEGER NOT NULL DEFAULT 0, w INTEGER NOT NULL DEFAULT 0, h INTEGER NOT NULL DEFAULT 0,
+            bucket_id TEXT, bucket_name TEXT, rel_path TEXT)""")
         db.execSQL("CREATE TABLE link (uri TEXT PRIMARY KEY, asset_id TEXT NOT NULL, verified_at INTEGER NOT NULL)")
         db.execSQL("CREATE INDEX link_asset ON link(asset_id)")
         db.execSQL("CREATE TABLE offline (asset_id TEXT PRIMARY KEY, path TEXT NOT NULL, bytes INTEGER NOT NULL, reason TEXT NOT NULL, at INTEGER NOT NULL)")
@@ -45,6 +47,13 @@ class LibraryDb private constructor(context: Context) : SQLiteOpenHelper(context
             // Photo shapes for the golden mosaic and justified layouts.
             db.execSQL("ALTER TABLE local ADD COLUMN w INTEGER NOT NULL DEFAULT 0")
             db.execSQL("ALTER TABLE local ADD COLUMN h INTEGER NOT NULL DEFAULT 0")
+        }
+        if (oldVersion < 3) {
+            // Gallery folder of each item, so backup can take only the folders the person chose.
+            // Filled by the next phone scan (backup always scans first).
+            db.execSQL("ALTER TABLE local ADD COLUMN bucket_id TEXT")
+            db.execSQL("ALTER TABLE local ADD COLUMN bucket_name TEXT")
+            db.execSQL("ALTER TABLE local ADD COLUMN rel_path TEXT")
         }
     }
 
@@ -105,6 +114,7 @@ class LibraryDb private constructor(context: Context) : SQLiteOpenHelper(context
                 put("uri", l.uri); put("name", l.name); put("mime", l.mime); put("taken", l.taken); put("modified", l.modified)
                 put("size", l.size); put("duration", l.durationMs); put("favourite", if (l.favourite) 1 else 0)
                 put("w", l.width); put("h", l.height)
+                put("bucket_id", l.folderId); put("bucket_name", l.folderName); put("rel_path", l.relPath)
             }
             if (changed) { v.putNull("sha1"); delete("link", "uri = ?", arrayOf(l.uri)) }
             if (insertWithOnConflict("local", null, v, SQLiteDatabase.CONFLICT_IGNORE) == -1L) update("local", v, "uri = ?", arrayOf(l.uri))
@@ -112,15 +122,29 @@ class LibraryDb private constructor(context: Context) : SQLiteOpenHelper(context
     }
 
     fun local(where: String? = null, args: Array<String>? = null, order: String = "taken DESC"): List<Local> =
-        readableDatabase.query("local", arrayOf("uri", "name", "mime", "taken", "modified", "size", "duration", "favourite", "w", "h"),
+        readableDatabase.query("local", arrayOf("uri", "name", "mime", "taken", "modified", "size", "duration", "favourite", "w", "h",
+            "bucket_id", "bucket_name", "rel_path"),
             where, args, null, null, order).use { c ->
             buildList {
                 while (c.moveToNext()) add(Local(c.getString(0), c.getString(1), c.getString(2), c.getLong(3), c.getLong(4),
-                    c.getLong(5), c.getLong(6), c.getInt(7) == 1, c.getInt(8), c.getInt(9)))
+                    c.getLong(5), c.getLong(6), c.getInt(7) == 1, c.getInt(8), c.getInt(9), c.getString(10), c.getString(11), c.getString(12)))
             }
         }
 
     fun notBackedUp(): List<Local> = local("uri NOT IN (SELECT uri FROM link)", null)
+
+    /** How many items of this phone are safely on the server. */
+    fun linkCount(): Int = readableDatabase.rawQuery("SELECT COUNT(*) FROM link", null).use { it.moveToFirst(); it.getInt(0) }
+
+    /** The phone's gallery folders, with how many items each holds and how many are already backed up; biggest first. */
+    fun folders(): List<app.bippic.backup.BackupRules.Folder> = readableDatabase.rawQuery(
+        """SELECT bucket_id, MAX(bucket_name), MAX(rel_path), COUNT(*), SUM(CASE WHEN uri IN (SELECT uri FROM link) THEN 1 ELSE 0 END)
+           FROM local WHERE bucket_id IS NOT NULL GROUP BY bucket_id ORDER BY COUNT(*) DESC""", null).use { c ->
+        buildList {
+            while (c.moveToNext()) add(app.bippic.backup.BackupRules.Folder(c.getString(0),
+                c.getString(1)?.takeIf { it.isNotBlank() } ?: "Unnamed folder", c.getString(2), c.getInt(3), c.getInt(4)))
+        }
+    }
 
     fun sha1(uri: String): String? = readableDatabase.rawQuery("SELECT sha1 FROM local WHERE uri = ?", arrayOf(uri))
         .use { if (it.moveToFirst() && !it.isNull(0)) it.getString(0) else null }

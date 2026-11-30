@@ -16,6 +16,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import app.bippic.immich.Immich
 import app.bippic.immich.ImmichException
 import app.bippic.library.Library
@@ -35,6 +36,10 @@ import java.util.concurrent.TimeUnit
  * Backs up this phone's new photos and videos to the family's Immich, by itself, whenever the
  * server is reachable. Immich's own duplicate check (SHA-1) means nothing is sent twice, and a
  * photo already on the server (from another phone, or earlier) is just linked.
+ *
+ * Only what the person chose is sent: the chosen folders, videos or not, and (if set) only items
+ * taken from a start date on ([BackupRules]). With automatic backup off, only "Back up now" sends.
+ * Nothing here ever deletes anything, on the server or on the phone.
  */
 class LibraryBackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
 
@@ -49,9 +54,19 @@ class LibraryBackupWorker(context: Context, params: WorkerParameters) : Coroutin
             return Result.retry()
         }
         val db = LibraryDb.get(ctx)
+        val rules = Status.rules(ctx)
+        val manual = inputData.getBoolean(MANUAL, false)
+        if (!rules.auto && !manual) {
+            // Automatic backup is off: only count what is waiting, send nothing.
+            runCatching { Library.scanPhone(ctx); Status.set(ctx, pending = Library.waiting(ctx, rules).size, running = false) }
+            return Result.success()
+        }
         return try {
             Library.scanPhone(ctx)
-            val todo = db.notBackedUp()
+            // On mobile data with "Only on Wi-Fi" + "Use mobile data for photos": photos now, videos wait for Wi-Fi.
+            // "Back up now" (manual) sends everything chosen, on any network, as before.
+            val metered = !manual && metered()
+            val todo = Library.waiting(ctx, rules).filter { !metered || BackupRules.sendOnMetered(rules, it.mime.startsWith("video/")) }
             Status.set(ctx, pending = todo.size, running = true)
             var done = 0
             var uploaded = 0
@@ -84,7 +99,7 @@ class LibraryBackupWorker(context: Context, params: WorkerParameters) : Coroutin
             }
             runCatching { Library.syncServer(ctx) }
             runCatching { app.bippic.immich.FamilyTv.refreshRules(ctx) }
-            Status.set(ctx, pending = db.notBackedUp().size, running = false, lastRun = System.currentTimeMillis())
+            Status.set(ctx, pending = Library.waiting(ctx, rules).size, running = false, lastRun = System.currentTimeMillis())
             if (uploaded > 0) app.bippic.notify.Notify.show(ctx, app.bippic.notify.Notify.BACKUP, 9001,
                 "${app.bippic.notify.Notify.plural(uploaded)} backed up", "Safe on your family server.")
             Result.success()
@@ -109,6 +124,12 @@ class LibraryBackupWorker(context: Context, params: WorkerParameters) : Coroutin
         }
     }
 
+    /** On a network that counts data (mobile data, a hotspot)? */
+    private fun metered(): Boolean = runCatching {
+        val cm = applicationContext.getSystemService(android.net.ConnectivityManager::class.java)
+        cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED) != true
+    }.getOrDefault(true)
+
     private fun iso(ms: Long) = Instant.ofEpochMilli(ms).toString()
 
     private fun info(n: Int, total: Int): ForegroundInfo {
@@ -126,21 +147,35 @@ class LibraryBackupWorker(context: Context, params: WorkerParameters) : Coroutin
     companion object {
         private const val CHANNEL = "backup"
         private const val NOTIFICATION_ID = 8
+        private const val MANUAL = "manual"
+        private const val PERIODIC = "library-backup"
 
+        /** Every hour when the conditions are met; cancelled when automatic backup is off. */
         fun schedule(context: Context) {
             val s = Status.settings(context)
+            if (!s.auto) {
+                WorkManager.getInstance(context).cancelUniqueWork(PERIODIC)
+                return
+            }
+            // "Use mobile data for photos" needs any network; the worker then keeps videos for Wi-Fi.
             val constraints = Constraints.Builder()
-                .setRequiredNetworkType(if (s.wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
+                .setRequiredNetworkType(if (s.wifiOnly && !s.mobilePhotos) NetworkType.UNMETERED else NetworkType.CONNECTED)
                 .setRequiresCharging(s.chargingOnly)
                 .setRequiresBatteryNotLow(true)
                 .build()
-            WorkManager.getInstance(context).enqueueUniquePeriodicWork("library-backup", ExistingPeriodicWorkPolicy.UPDATE,
+            WorkManager.getInstance(context).enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.UPDATE,
                 PeriodicWorkRequestBuilder<LibraryBackupWorker>(1, TimeUnit.HOURS).setConstraints(constraints).build())
         }
 
-        fun runNow(context: Context) {
-            WorkManager.getInstance(context).enqueueUniqueWork("library-backup-now", ExistingWorkPolicy.KEEP,
+        /**
+         * One run now. [manual]: the person tapped "Back up now" (sends even with automatic backup
+         * off). Not manual: the app's own catch-up at start, which does nothing when backup is off.
+         */
+        fun runNow(context: Context, manual: Boolean) {
+            WorkManager.getInstance(context).enqueueUniqueWork(if (manual) "library-backup-now" else "library-backup-catch-up",
+                ExistingWorkPolicy.KEEP,
                 OneTimeWorkRequestBuilder<LibraryBackupWorker>()
+                    .setInputData(workDataOf(MANUAL to manual))
                     .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build())
         }
     }

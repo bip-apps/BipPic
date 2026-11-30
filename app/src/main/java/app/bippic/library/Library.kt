@@ -42,6 +42,9 @@ object Library {
             add(MediaStore.MediaColumns.SIZE); add(MediaStore.MediaColumns.DURATION)
             add(MediaStore.MediaColumns.WIDTH); add(MediaStore.MediaColumns.HEIGHT); add(MediaStore.MediaColumns.ORIENTATION)
             if (Build.VERSION.SDK_INT >= 30) add(MediaStore.MediaColumns.IS_FAVORITE)   // index 11
+            // The gallery folder, so backup can take only the folders the person chose (read by name below).
+            add(MediaStore.MediaColumns.BUCKET_ID); add(MediaStore.MediaColumns.BUCKET_DISPLAY_NAME)
+            add(MediaStore.MediaColumns.RELATIVE_PATH)
         }.toTypedArray()
         for ((collection, video) in listOf(
             MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL) to false,
@@ -49,6 +52,9 @@ object Library {
         )) {
             runCatching {
                 context.contentResolver.query(collection, cols, null, null, null)?.use { c ->
+                    val bucketId = c.getColumnIndexOrThrow(MediaStore.MediaColumns.BUCKET_ID)
+                    val bucketName = c.getColumnIndexOrThrow(MediaStore.MediaColumns.BUCKET_DISPLAY_NAME)
+                    val relPath = c.getColumnIndexOrThrow(MediaStore.MediaColumns.RELATIVE_PATH)
                     while (c.moveToNext()) {
                         val uri = ContentUris.withAppendedId(collection, c.getLong(0))
                         val taken = c.getLong(3).takeIf { it > 0 } ?: (c.getLong(4) * 1000)
@@ -58,13 +64,27 @@ object Library {
                         out += LibraryDb.Local(uri.toString(), c.getString(1) ?: "item",
                             c.getString(2) ?: if (video) "video/mp4" else "image/jpeg", taken, c.getLong(5) * 1000,
                             c.getLong(6), if (video) c.getLong(7) else 0L, Build.VERSION.SDK_INT >= 30 && c.getInt(11) == 1,
-                            if (turned) h else w, if (turned) w else h)
+                            if (turned) h else w, if (turned) w else h,
+                            if (c.isNull(bucketId)) null else c.getLong(bucketId).toString(), c.getString(bucketName), c.getString(relPath))
                     }
                 }
             }
         }
         LibraryDb.get(context).replaceLocal(out)
     }
+
+    /** This phone's gallery folders with their counts, freshly scanned (for choosing what to back up). */
+    fun folders(context: Context): List<app.bippic.backup.BackupRules.Folder> {
+        scanPhone(context)
+        return LibraryDb.get(context).folders()
+    }
+
+    /** Items of this phone not backed up yet that [rules] let backup send (chosen folders, videos, start date). */
+    fun waiting(context: Context, rules: app.bippic.backup.BackupRules.Rules): List<LibraryDb.Local> =
+        LibraryDb.get(context).notBackedUp().filter {
+            app.bippic.backup.BackupRules.eligible(rules, it.folderId, it.folderName, it.relPath,
+                it.mime.startsWith("video/"), it.taken)
+        }
 
     /** Brings the server timeline up to date: only months whose count changed are fetched again. */
     fun syncServer(context: Context) {

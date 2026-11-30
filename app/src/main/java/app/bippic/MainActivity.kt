@@ -20,6 +20,10 @@ class MainActivity : ComponentActivity() {
     /** The address the passkey page came back with (bippic://oauth-callback?code=...&state=...). */
     val oauthCallback = mutableStateOf<Uri?>(null)
 
+    /** A "Home Wi-Fi only" server to connect to (bippic://connect link or QR code), waiting for the OK. */
+    val connect = mutableStateOf<app.bippic.immich.HomePin.Connect?>(null)
+    val connectError = mutableStateOf<String?>(null)
+
     /** Where a tapped notification leads: sharing, family, update. */
     val openTarget = mutableStateOf<String?>(null)
 
@@ -27,6 +31,8 @@ class MainActivity : ComponentActivity() {
 
     private val qrScanner = registerForActivityResult(ScanContract()) { result ->
         val text = result.contents ?: return@registerForActivityResult
+        // The installer's QR code for a "Home Wi-Fi only" server, whatever scan was asked for.
+        app.bippic.immich.HomePin.parseConnect(text)?.let { connect.value = it; onScan = null; return@registerForActivityResult }
         onScan?.let { it(text); onScan = null; return@registerForActivityResult }
         val uri = runCatching { Uri.parse(text) }.getOrNull()
         val server = uri?.getQueryParameter("server")
@@ -76,5 +82,9 @@ class MainActivity : ComponentActivity() {
         intent?.getStringExtra(app.bippic.notify.Notify.EXTRA_OPEN)?.let { openTarget.value = it }
         val data = intent?.data ?: return
         if (data.scheme == "bippic" && data.host == "oauth-callback") oauthCallback.value = data
+        if (data.scheme == "bippic" && data.host == "connect") {
+            val c = app.bippic.immich.HomePin.parseConnect(data.toString())
+            if (c != null) connect.value = c else connectError.value = "That connect link is not valid (it needs an https address and a fingerprint)"
+        }
     }
 }

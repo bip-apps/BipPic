@@ -18,7 +18,8 @@ object FamilyTv {
     data class Tv(val id: Int, val name: String, val online: Boolean)
     data class Rule(val id: Long, val kind: String, val label: String, val count: Int)
 
-    private val client = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
+    // Enforces a pinned certificate for a "Home Wi-Fi only" server ([HomePin]).
+    private val client = HomePin.secure(OkHttpClient.Builder()).connectTimeout(15, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
     private val JSON = "application/json".toMediaType()
 
     fun showMine(context: Context): Boolean =

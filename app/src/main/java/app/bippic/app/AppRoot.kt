@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.sp
 import app.bippic.MainActivity
 import app.bippic.backup.LibraryBackupWorker
 import app.bippic.immich.Family
+import app.bippic.immich.HomePin
 import app.bippic.immich.Immich
 import app.bippic.library.Item
 import app.bippic.library.Library
@@ -83,12 +84,73 @@ sealed interface Overlay {
 fun AppRoot(activity: MainActivity) {
     val immich = remember { Immich.get(activity) }
     var signedIn by remember { mutableStateOf(immich.signedIn) }
+    // Bumped when a connect link set the server: the sign-in screen starts again with it.
+    var connectTick by remember { mutableIntStateOf(0) }
     androidx.compose.material3.MaterialTheme(colorScheme = BipColors, typography = BipType) {
         Surface(Modifier.fillMaxSize(), color = Palette.ground) {
-            if (!signedIn) SignInScreen(activity, immich) { signedIn = true }
+            if (!signedIn) androidx.compose.runtime.key(connectTick) { SignInScreen(activity, immich) { signedIn = true } }
             else Main(activity) { signedIn = false }
+            ConnectDialog(activity, immich, signedIn) { connectTick++ }
         }
     }
+}
+
+/**
+ * "Connect to 192.168.1.20:8443?" for a "Home Wi-Fi only" server (bippic://connect link or the
+ * installer's QR code). Nothing is changed before the OK. Signed in, only the same server may get a
+ * new certificate (e.g. renewed); another server needs signing out first.
+ */
+@Composable
+private fun ConnectDialog(activity: MainActivity, immich: Immich, signedIn: Boolean, onConnected: () -> Unit) {
+    activity.connectError.value?.let { message ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { activity.connectError.value = null },
+            title = { Text("Can't use this link") },
+            text = { Text(message) },
+            confirmButton = { TextButton(onClick = { activity.connectError.value = null }) { Text("OK") } },
+        )
+        return
+    }
+    val c = activity.connect.value ?: return
+    val sameServer = (listOf(immich.tailscaleUrl) + immich.internetUrls).mapNotNull { HomePin.hostOf(it) }.contains(c.host)
+    val blocked = signedIn && !sameServer
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = { activity.connect.value = null },
+        title = {
+            Text(when {
+                blocked -> "Another server"
+                signedIn -> "Replace this server's certificate?"
+                else -> "Connect to ${c.host}?"
+            })
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(c.url, fontWeight = FontWeight.SemiBold)
+                if (blocked) {
+                    Text("This phone is signed in to another server. Sign out first (Settings), then open this link again.")
+                } else {
+                    Text("Home (pinned certificate): BipPic will trust only this server's own certificate, fingerprint " +
+                        "${c.fingerprint.take(16)}…${c.fingerprint.takeLast(8)}. Only connect to your own server.")
+                    Text("Passkeys need Tailscale or your own domain; here sign in with your password.",
+                        fontSize = 12.sp, color = Palette.muted)
+                }
+            }
+        },
+        confirmButton = {
+            if (!blocked) TextButton(onClick = {
+                val result = runCatching {
+                    HomePin.set(c.host, c.fingerprint)
+                    if (!sameServer) {
+                        immich.internetUrls = listOf(c.url)
+                        Family.get(activity).serverUrl = c.url
+                    }
+                }
+                activity.connect.value = null
+                result.onSuccess { onConnected() }.onFailure { activity.connectError.value = it.message ?: "Something went wrong" }
+            }) { Text(if (signedIn) "Replace" else "Connect") }
+        },
+        dismissButton = { TextButton(onClick = { activity.connect.value = null }) { Text(if (blocked) "OK" else "Cancel") } },
+    )
 }
 
 @Composable
@@ -96,7 +158,9 @@ private fun SignInScreen(activity: MainActivity, immich: Immich, onDone: () -> U
     val family = remember { Family.get(activity) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    var showPassword by remember { mutableStateOf(false) }
+    // "Home Wi-Fi only" server (pinned certificate): no passkeys there, so the password form shows at once.
+    val pinnedHome = remember { (listOf(immich.tailscaleUrl) + immich.internetUrls).any { HomePin.pinForUrl(it) != null } }
+    var showPassword by remember { mutableStateOf(pinnedHome) }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var join by remember { mutableStateOf<Family.Join?>(null) }
@@ -153,7 +217,8 @@ private fun SignInScreen(activity: MainActivity, immich: Immich, onDone: () -> U
             // Only in a build without a built-in server ("open" flavor): ask for its address once.
             !hasAddress -> {
                 Text("Your family's photos, on your own server.", color = Palette.muted)
-                Text("Joining a family? Scan the invite your family's admin shows you. Setting up your own server? Type its address.",
+                Text("Joining a family? Scan the invite your family's admin shows you. Setting up your own server? Type its address, " +
+                    "or scan the QR code the BipPic home installer shows.",
                     color = Palette.muted)
                 OutlinedButton(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = {
                     activity.scan({ text ->
@@ -170,7 +235,7 @@ private fun SignInScreen(activity: MainActivity, immich: Immich, onDone: () -> U
                         val url = Immich.normalize(address)
                         val ok = withContext(Dispatchers.IO) {
                             runCatching {
-                                okhttp3.OkHttpClient().newCall(okhttp3.Request.Builder().url("$url/api/server/ping").build())
+                                app.bippic.immich.HomePin.secure(okhttp3.OkHttpClient.Builder()).build().newCall(okhttp3.Request.Builder().url("$url/api/server/ping").build())
                                     .execute().use { it.isSuccessful }
                             }.getOrDefault(false)
                         }
@@ -184,6 +249,8 @@ private fun SignInScreen(activity: MainActivity, immich: Immich, onDone: () -> U
             }
             else -> {
                 Text("Your family's photos, on your own server.", color = Palette.muted)
+                if (pinnedHome) Text("Home (pinned certificate). Passkeys need Tailscale or your own domain; here sign in with your password.",
+                    color = Palette.muted, fontSize = 12.sp)
                 Button(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = { startPasskey() }) {
                     Text(if (busy) "Opening…" else "Sign in with passkey")
                 }
@@ -295,8 +362,8 @@ private fun Main(activity: MainActivity, onSignedOut: () -> Unit) {
         version++
     }
 
-    // Smart delete: when there is something to free, Android moves it to its trash
-    // (no prompt if "media management" is allowed; otherwise one confirmation).
+    // Free up space: only what the person chose and approved, now (never by itself). Android moves it to
+    // its trash (recoverable 30 days).
     var pendingTrash by remember { mutableStateOf(listOf<app.bippic.library.LibraryDb.Local>()) }
     val trashLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
         if (r.resultCode == android.app.Activity.RESULT_OK) {
@@ -305,11 +372,9 @@ private fun Main(activity: MainActivity, onSignedOut: () -> Unit) {
         }
         pendingTrash = emptyList()
     }
-    val runSmartDelete: suspend () -> Unit = {
+    val removeApproved: suspend (List<app.bippic.library.LibraryDb.Local>) -> Unit = { approved ->
         // Only items the server confirms right now, file by file (nothing if it can't be reached).
-        val items = withContext(Dispatchers.IO) {
-            SmartStorage.verifiedOnServer(activity, SmartStorage.deleteCandidates(activity).first)
-        }
+        val items = withContext(Dispatchers.IO) { SmartStorage.verifiedOnServer(activity, approved) }
         SmartStorage.trashRequest(activity, items)?.let { pi ->
             pendingTrash = items
             trashLauncher.launch(IntentSenderRequest.Builder(pi.intentSender).build())
@@ -323,9 +388,9 @@ private fun Main(activity: MainActivity, onSignedOut: () -> Unit) {
         } else add(Manifest.permission.READ_EXTERNAL_STORAGE)
         add(Manifest.permission.ACCESS_MEDIA_LOCATION)
     }.toTypedArray()
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+    fun afterPermissions() {
         LibraryBackupWorker.schedule(activity)
-        LibraryBackupWorker.runNow(activity)
+        LibraryBackupWorker.runNow(activity, manual = false)   // does nothing when automatic backup is off
         SmartDownloadWorker.schedule(activity)
         scope.launch {
             withContext(Dispatchers.IO) {
@@ -337,10 +402,20 @@ private fun Main(activity: MainActivity, onSignedOut: () -> Unit) {
             }
             refresh()
             runCatching { app.bippic.notify.Notify.check(activity) }
-            if (SmartStorage.settings(activity).deleteOn && SmartStorage.canManageMedia(activity)) runSmartDelete()
         }
     }
-    LaunchedEffect(Unit) { ask.launch(permissions) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { afterPermissions() }
+    // Ask only for what is still missing. Someone who chose "selected photos only" (Android 14+) is not
+    // asked again at every start: Android would open its photo picker each time (owner, 2026-11-30).
+    // Settings > Backup explains the limit and offers "Allow all photos".
+    LaunchedEffect(Unit) {
+        val granted = { perm: String -> androidx.core.content.ContextCompat.checkSelfPermission(activity, perm) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED }
+        val media = setOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
+        val limited = Build.VERSION.SDK_INT >= 34 && granted(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+        val missing = permissions.filter { !granted(it) && !(limited && it in media) }
+        if (missing.isEmpty()) afterPermissions() else ask.launch(missing.toTypedArray())
+    }
 
     // A tapped notification: go where it points.
     val target = activity.openTarget.value
@@ -360,7 +435,7 @@ private fun Main(activity: MainActivity, onSignedOut: () -> Unit) {
                 onSlideshow = { list, i -> push(Overlay.Slideshow(list, i)) })
             is Overlay.Slideshow -> Slideshow(top.items, top.index, onClose = pop)
             is Overlay.Results -> ResultsScreen(top, onOpen = { list, i -> push(Overlay.Viewer(list, i)) }, onBack = pop)
-            Overlay.Settings -> AppSettings(activity, onBack = pop, runSmartDelete = { scope.launch { runSmartDelete() } },
+            Overlay.Settings -> AppSettings(activity, onBack = pop, freeUp = { approved -> scope.launch { removeApproved(approved) } },
                 onSignedOut = onSignedOut, onFamily = { push(Overlay.Family) })
             Overlay.Family -> FamilyScreen(onBack = pop)
             Overlay.People -> PeopleScreen(onBack = pop, push = push)

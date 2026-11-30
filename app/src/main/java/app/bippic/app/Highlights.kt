@@ -185,23 +185,26 @@ private fun IconChip(icon: ImageVector, label: String, tint: Color, onClick: () 
 }
 
 /**
- * Backup in words: "Backed up ✓", "Backing up 12…", "Paused: Wi-Fi only"… Reads the same state as
- * the backup workers ([Status]) plus how many photos are still only on this phone.
+ * Backup in words: "Backed up ✓", "Backing up 12…", "Paused: Wi-Fi only", "Backup off"… Reads the
+ * same state as the backup workers ([Status]) plus how many items of the chosen folders still wait.
  */
 @Composable
-fun BackupChip(version: Int, refreshing: Boolean, onlyOnPhone: Int, onClick: () -> Unit) {
+fun BackupChip(version: Int, refreshing: Boolean, waitingHere: Int, onClick: () -> Unit) {
     val context = LocalContext.current
     val progress by Status.progress.collectAsState()
     val immich = remember { Immich.get(context) }
     val path by produceState(immich.currentPath, version, refreshing) {
         value = withContext(Dispatchers.IO) { immich.route()?.path }
     }
-    val settings = remember(version, progress) { Status.settings(context) }
-    val waiting = if (progress.running) progress.pending else maxOf(progress.pending, onlyOnPhone)
+    val changes by Status.changes.collectAsState()
+    val settings = remember(version, progress, changes) { Status.settings(context) }
+    val waiting = if (progress.running) progress.pending else waitingHere
     val (icon, tint, label) = when {
         path == null -> Triple(Icons.Default.CloudOff, Palette.amber, "Offline · backup waits")
-        (progress.running || refreshing) && waiting > 0 -> Triple(Icons.Default.CloudSync, Palette.blue, "Backing up $waiting…")
-        waiting > 0 && settings.wifiOnly && !onUnmetered(context) -> Triple(Icons.Default.CloudOff, Palette.amber, "Paused: Wi-Fi only")
+        progress.running && waiting > 0 -> Triple(Icons.Default.CloudSync, Palette.blue, "Backing up $waiting…")
+        !settings.auto -> Triple(Icons.Default.CloudOff, Palette.muted, "Backup off")
+        refreshing && waiting > 0 -> Triple(Icons.Default.CloudSync, Palette.blue, "Backing up $waiting…")
+        waiting > 0 && settings.wifiOnly && !settings.mobilePhotos && !onUnmetered(context) -> Triple(Icons.Default.CloudOff, Palette.amber, "Paused: Wi-Fi only")
         waiting > 0 && settings.chargingOnly && !charging(context) -> Triple(Icons.Default.CloudOff, Palette.amber, "Paused: charging only")
         waiting > 0 -> Triple(Icons.Default.CloudSync, Palette.blue, "$waiting to back up")
         progress.error != null -> Triple(Icons.Default.CloudOff, Palette.amber, "Backup needs a look")

@@ -179,7 +179,8 @@ class Family private constructor(private val context: Context) {
         // From the build flavor: empty in the "open" build (the address is asked on first launch).
         val DEFAULT_SERVER: String = app.bippic.BuildConfig.SERVER_URL.split(" ").firstOrNull { it.isNotBlank() } ?: ""
         private val JSON = "application/json".toMediaType()
-        private val client = OkHttpClient.Builder().connectionSpecs(listOf(ConnectionSpec.MODERN_TLS))
+        // Enforces a pinned certificate for a "Home Wi-Fi only" server ([HomePin]).
+        private val client = HomePin.secure(OkHttpClient.Builder()).connectionSpecs(listOf(ConnectionSpec.MODERN_TLS))
             .connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
 
         private fun b64url(b: ByteArray) = Base64.encodeToString(b, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)

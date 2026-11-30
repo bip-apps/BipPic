@@ -168,6 +168,7 @@ class TvActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        HomePin.init(this) // the pinned certificate of a "Home Wi-Fi only" server, before any call
         takeLink(intent)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(background = Ground, surface = Ground, primary = Teal), typography = TvType) {
@@ -296,21 +297,30 @@ private fun ServerScreen(onSaved: (String) -> Unit) {
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     fun check() {
         if (busy || !address.contains(".")) return
-        val url = "https://" + address.trim().removePrefix("https://").removePrefix("http://").trimEnd('/')
+        // "Home Wi-Fi only" server: the address comes with its certificate's fingerprint (…#fp=<sha256>).
+        val typed = HomePin.parseTyped(address)
+        if (typed == null) { error = "The fingerprint after #fp= must be 64 letters and digits (0-9, a-f)."; return }
+        val (url, fingerprint) = typed
         busy = true; error = null
         scope.launch {
             val ok = withContext(Dispatchers.IO) {
+                // Pinned first, so this check already trusts only that certificate; undone if no server answers.
+                if (fingerprint != null) HomePin.set(HomePin.hostOf(url), fingerprint)
                 runCatching {
                     TvApi.client.newCall(okhttp3.Request.Builder().url("$url/api/server/ping").build()).execute().use { it.isSuccessful }
-                }.getOrDefault(false)
+                }.getOrDefault(false).also { if (!it && fingerprint != null) HomePin.forget() }
             }
             busy = false
-            if (ok) onSaved(url) else error = "No server answers at $url. Check the address."
+            if (ok) onSaved(url) else error = "No server answers at $url" +
+                (if (fingerprint != null) " with that certificate" else "") + ". Check the address."
         }
     }
     Column(Modifier.fillMaxSize().padding(72.dp), verticalArrangement = Arrangement.spacedBy(22.dp, Alignment.CenterVertically)) {
         Text("Family photos on this TV", style = MaterialTheme.typography.displayMedium, color = TextC)
         Text("Type your family server's address. Your family's admin can find it in BipPic, under Settings.",
+            style = MaterialTheme.typography.bodyLarge, color = Muted)
+        Text("Home Wi-Fi only server (no domain): type it with its certificate's fingerprint, as the installer shows it, " +
+            "e.g. 192.168.1.20:8443#fp=… (this TV then trusts only that certificate).",
             style = MaterialTheme.typography.bodyLarge, color = Muted)
         androidx.compose.material3.OutlinedTextField(address, { address = it.trim() }, singleLine = true,
             label = { Text("Server address") }, placeholder = { Text("photos.example.org") },
@@ -1084,6 +1094,7 @@ private fun SettingsScreen() {
     LaunchedEffect(Unit) { delay(150); runCatching { first.requestFocus() } }
 
     fun <T> next(list: List<T>, cur: T, d: Int): T = list[Math.floorMod(list.indexOf(cur).coerceAtLeast(0) + d, list.size)]
+    var forgetArmed by remember { mutableStateOf(false) }
     val rows = remember(version) { listOf(
         SettingRow("Transition", TvSettings.label(s.transition), "How one photo becomes the next") { d -> s.transition = next(TvSettings.TRANSITIONS, s.transition, d) },
         SettingRow("Time per photo", "${s.seconds} seconds", "Slideshows and the screensaver") { d -> s.seconds = next(TvSettings.SECONDS, s.seconds, d) },
@@ -1094,7 +1105,17 @@ private fun SettingsScreen() {
         SettingRow("Clock on the screensaver", if (s.clock) "On" else "Off", "") { _ -> s.clock = !s.clock },
         SettingRow("Bip", if (s.bip) "On" else "Off", "The little robot announces new photos and memories") { _ -> s.bip = !s.bip },
         SettingRow("Bip's voice", if (s.bipTalks) "On" else "Bubble only", "") { _ -> s.bipTalks = !s.bipTalks },
-    ) }
+    ) + listOfNotNull(HomePin.pinForUrl(TvStore(context).server)?.let { fp ->
+        // "Home Wi-Fi only" server: say how this TV trusts it; OK twice forgets it (then the address is typed again).
+        SettingRow("Connection", if (forgetArmed) "Press OK again to forget" else "Home (pinned certificate)",
+            "Only this server's own certificate is trusted (${fp.take(16)}…). OK twice: forget it and type the address again") { _ ->
+            if (!forgetArmed) forgetArmed = true else {
+                HomePin.forget()
+                TvStore(context).apply { token = null; server = TvStore.DEFAULT_SERVER }
+                (context as? android.app.Activity)?.recreate()
+            }
+        }
+    }) }
     Column(Modifier.fillMaxSize().padding(horizontal = 112.dp, vertical = 48.dp)) {
         Text("SETTINGS", style = MaterialTheme.typography.labelMedium, color = Amber)
         Text("Slideshows and screensaver", style = MaterialTheme.typography.displayMedium, color = TextC)

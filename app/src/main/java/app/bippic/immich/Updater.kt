@@ -38,7 +38,8 @@ object Updater {
     @Volatile var onScreen = false
 
     private val busy = AtomicBoolean(false)
-    private val client = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(5, TimeUnit.MINUTES).build()
+    // Enforces a pinned certificate for a "Home Wi-Fi only" server ([HomePin]).
+    private val client = HomePin.secure(OkHttpClient.Builder()).connectTimeout(15, TimeUnit.SECONDS).readTimeout(5, TimeUnit.MINUTES).build()
 
     fun installedCode(context: Context): Long =
         context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode

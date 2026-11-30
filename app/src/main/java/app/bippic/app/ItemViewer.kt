@@ -68,7 +68,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
@@ -318,7 +317,9 @@ private fun VideoPage(item: Item, active: Boolean, onSwipeDown: () -> Unit) {
             // Streamed from Immich (its playback version), the key sent as a header, never in the URL.
             val immich = Immich.get(context)
             val base = immich.cachedBase
-            val http = DefaultHttpDataSource.Factory().setDefaultRequestProperties(mapOf(immich.authHeader()))
+            // Through BipPic's own HTTPS client, so a "Home Wi-Fi only" server's pinned certificate applies too.
+            val http = androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(immich.httpClient)
+                .setDefaultRequestProperties(mapOf(immich.authHeader()))
             builder.setMediaSourceFactory(DefaultMediaSourceFactory(http))
             MediaItem.fromUri("$base/api/assets/${item.assetId}/video/playback")
         }

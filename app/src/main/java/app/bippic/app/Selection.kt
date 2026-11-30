@@ -29,6 +29,8 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.LibraryAdd
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -86,6 +88,7 @@ private fun DockAction(icon: androidx.compose.ui.graphics.vector.ImageVector, la
 }
 
 /** Bottom of the screen while selecting: every action, labelled, where the thumb is. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun SelectionBar(selected: List<Item>, onClear: () -> Unit, onChanged: () -> Unit) {
     val context = LocalContext.current
@@ -96,7 +99,32 @@ fun SelectionBar(selected: List<Item>, onClear: () -> Unit, onChanged: () -> Uni
     var confirmDelete by remember { mutableStateOf(false) }
     var sendTo by remember { mutableStateOf(false) }
     var showOnTv by remember { mutableStateOf(false) }
+    var more by remember { mutableStateOf(false) }
+    var confirmRemove by remember { mutableStateOf(false) }
+    var pendingRemove by remember { mutableStateOf(listOf<LibraryDb.Local>()) }
+    val removeLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult()) { r ->
+        if (r.resultCode == android.app.Activity.RESULT_OK) {
+            val done = pendingRemove
+            scope.launch {
+                withContext(Dispatchers.IO) { app.bippic.storage.SmartStorage.afterTrashed(context, done) }
+                message = "Removed ${done.size} from this phone (still in BipPic)"; onChanged(); onClear()
+            }
+        }
+        pendingRemove = emptyList()
+    }
     val remoteIds = selected.mapNotNull { it.assetId }
+    // On this phone AND linked to a server copy: the only ones "Remove from this phone" may take.
+    val removable by androidx.compose.runtime.produceState(emptyList<LibraryDb.Local>(), selected) {
+        value = withContext(Dispatchers.IO) {
+            val wanted = selected.filter { it.assetId != null }.mapNotNull { it.localUri }.toHashSet()
+            if (wanted.isEmpty()) emptyList() else {
+                val db = LibraryDb.get(context)
+                val links = db.links()
+                db.local(order = "taken ASC").filter { it.uri in wanted && it.uri in links }
+            }
+        }
+    }
     val serverOnly = selected.filter { it.localUri == null && it.assetId != null }
 
     fun act(done: String, block: suspend () -> Unit) = scope.launch {
@@ -111,29 +139,75 @@ fun SelectionBar(selected: List<Item>, onClear: () -> Unit, onChanged: () -> Uni
             Text(it, color = if (message != null) Palette.amber else Palette.muted, style = MaterialTheme.typography.labelMedium,
                 maxLines = 2, modifier = Modifier.padding(horizontal = Gold.s4, vertical = Gold.s1))
         }
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Gold.s2),
-            horizontalArrangement = Arrangement.spacedBy(Gold.s1)) {
-            if (!kid) DockAction(Icons.Default.Share, "Share") { message = "Preparing…"; scope.launch { message = share(context, selected) } }
+        // Four buttons that always fit, and "More" with every other action, labelled (owner, 2026-11-30:
+        // actions hidden off the edge of a scrolling row looked like there was no button at all).
+        Row(Modifier.fillMaxWidth().padding(horizontal = Gold.s2), horizontalArrangement = Arrangement.SpaceEvenly) {
             if (remoteIds.isNotEmpty()) DockAction(Icons.AutoMirrored.Filled.Send, "Send", Palette.blue) { sendTo = true }
+            else if (!kid) DockAction(Icons.Default.Share, "Share") { message = "Preparing…"; scope.launch { message = share(context, selected) } }
             if (remoteIds.isNotEmpty()) DockAction(Icons.Default.Tv, "On TV") { showOnTv = true }
-            if (remoteIds.isNotEmpty() && !kid) DockAction(Icons.Default.TvOff, "Not on TV") {
-                act("Hidden from the family TV") { app.bippic.immich.FamilyTv.hide(context, remoteIds, label = "${remoteIds.size} photos") }
-            }
-            if (remoteIds.isNotEmpty()) DockAction(Icons.Default.LibraryAdd, "Album") { pickAlbum = true }
             if (remoteIds.isNotEmpty()) DockAction(Icons.Default.Favorite, "Favourite", androidx.compose.ui.graphics.Color(0xFFFF8FA3)) {
                 act("Added to favourites") {
                     Immich.get(context).put("/api/assets", JSONObject().put("ids", JSONArray(remoteIds)).put("isFavorite", true))
                     remoteIds.forEach { LibraryDb.get(context).setRemoteFavourite(it, true) }
                 }
             }
-            if (serverOnly.isNotEmpty()) DockAction(Icons.Default.Download, "Save") {
+            DockAction(androidx.compose.material.icons.Icons.Default.MoreHoriz, "More") { more = true }
+        }
+    }
+
+    if (more) androidx.compose.material3.ModalBottomSheet(onDismissRequest = { more = false }, containerColor = Palette.card) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = Gold.s4)) {
+            Text("${selected.size} selected", style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(horizontal = Gold.s4, vertical = Gold.s2))
+            if (!kid && remoteIds.isNotEmpty()) MoreLine(Icons.Default.Share, "Share outside the family", "Other apps: WhatsApp, email…") {
+                more = false; message = "Preparing…"; scope.launch { message = share(context, selected) }
+            }
+            if (remoteIds.isNotEmpty()) MoreLine(Icons.Default.LibraryAdd, "Add to album") { more = false; pickAlbum = true }
+            if (serverOnly.isNotEmpty()) MoreLine(Icons.Default.Download, "Save to this phone", "${serverOnly.size} in original quality") {
+                more = false
                 act("Saved ${serverOnly.size} to Pictures/BipPic in original quality") {
                     serverOnly.forEach { check(app.bippic.library.Originals.saveToPhone(context, it)) { "couldn't save one of them" } }
                 }
             }
-            if (!kid && remoteIds.isNotEmpty()) DockAction(Icons.Default.Delete, "Delete") { confirmDelete = true }
+            if (remoteIds.isNotEmpty() && !kid) MoreLine(Icons.Default.TvOff, "Not on the family TV") {
+                more = false
+                act("Hidden from the family TV") { app.bippic.immich.FamilyTv.hide(context, remoteIds, label = "${remoteIds.size} photos") }
+            }
+            if (!kid) MoreLine(androidx.compose.material.icons.Icons.Default.PhoneAndroid, "Remove from this phone",
+                if (removable.isEmpty()) "Only for photos already on the server" else "${removable.size} safe on the server · they stay in BipPic",
+                if (removable.isEmpty()) Palette.muted else Palette.amber) {
+                more = false
+                if (removable.isNotEmpty()) confirmRemove = true else message = "None of these is both on this phone and safely on the server"
+            }
+            if (!kid && remoteIds.isNotEmpty()) MoreLine(Icons.Default.Delete, "Delete from BipPic", "Server trash for 30 days, for everyone",
+                androidx.compose.ui.graphics.Color(0xFFFF6B6B)) { more = false; confirmDelete = true }
         }
     }
+    if (confirmRemove) AlertDialog(
+        onDismissRequest = { confirmRemove = false },
+        title = { Text("Remove ${removable.size} from this phone?") },
+        text = {
+            Text("They stay in BipPic on your server. Right before removing, BipPic checks each file with the server again; " +
+                "anything not confirmed stays on the phone. Removed items go to the phone's trash for 30 days.\n\n" +
+                "Only these ${removable.size}, now: BipPic never removes anything by itself.")
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                confirmRemove = false
+                scope.launch {
+                    val ok = withContext(Dispatchers.IO) { app.bippic.storage.SmartStorage.verifiedOnServer(context, removable) }
+                    if (ok.isEmpty()) { message = "The server couldn't confirm them right now: nothing was removed"; return@launch }
+                    val pi = app.bippic.storage.SmartStorage.trashRequest(context, ok)
+                    if (pi == null) message = "This Android version can't move items to its trash"
+                    else {
+                        pendingRemove = ok
+                        removeLauncher.launch(androidx.activity.result.IntentSenderRequest.Builder(pi.intentSender).build())
+                    }
+                }
+            }) { Text("Remove") }
+        },
+        dismissButton = { TextButton(onClick = { confirmRemove = false }) { Text("Cancel") } },
+    )
 
     if (showOnTv) ShowOnTvDialog(remoteIds, onDismiss = { showOnTv = false }) { msg -> showOnTv = false; message = msg }
     if (sendTo) ShareWithSheet(selected, onDismiss = { sendTo = false }) { msg -> sendTo = false; message = msg; onClear() }
@@ -148,7 +222,7 @@ fun SelectionBar(selected: List<Item>, onClear: () -> Unit, onChanged: () -> Uni
     if (confirmDelete) AlertDialog(
         onDismissRequest = { confirmDelete = false },
         title = { Text("Move ${remoteIds.size} to the trash?") },
-        text = { Text("They go to your server's trash for 30 days, then they are deleted. Copies on this phone stay until Smart storage or you remove them.") },
+        text = { Text("They go to your server's trash for 30 days, then they are deleted, for everyone in the family. Copies on this phone stay (use Remove from this phone for those).") },
         confirmButton = {
             TextButton(onClick = {
                 confirmDelete = false
@@ -161,6 +235,20 @@ fun SelectionBar(selected: List<Item>, onClear: () -> Unit, onChanged: () -> Uni
         },
         dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
     )
+}
+
+/** One line of the "More" sheet: icon, label, and a short explanation. */
+@Composable
+private fun MoreLine(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, sub: String? = null,
+                     tint: androidx.compose.ui.graphics.Color = Palette.text, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = Gold.s4, vertical = Gold.s3),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Gold.s4)) {
+        Icon(icon, null, tint = tint, modifier = Modifier.size(24.dp))
+        Column(Modifier.weight(1f)) {
+            Text(label, color = tint)
+            sub?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.muted) }
+        }
+    }
 }
 
 /** Albums to add to, plus "New album". (albumId == null means create one with that name.) */

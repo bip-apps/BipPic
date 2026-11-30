@@ -140,6 +140,11 @@ class TvStore(private val context: Context) {
         get() = prefs.getString("token", null)?.let { runCatching { decrypt(it) }.getOrNull() }
         set(v) { prefs.edit().apply { if (v == null) remove("token") else putString("token", encrypt(v)) }.apply() }
 
+    /** "host fingerprint" of a "Home Wi-Fi only" server's pinned certificate (see [HomePin]), encrypted. */
+    var pin: String?
+        get() = prefs.getString("pin", null)?.let { runCatching { decrypt(it) }.getOrNull() }
+        set(v) { prefs.edit().apply { if (v == null) remove("pin") else putString("pin", encrypt(v)) }.apply() }
+
     private fun aes(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (ks.getKey("bippic-tv", null) as? SecretKey)?.let { return it }
@@ -297,7 +302,8 @@ class TvApi(private val context: Context, private val internet: String, private 
                 if (LAN_HOST.isNotEmpty() && LAN_ADDRESS.isNotEmpty() && hostname == LAN_HOST) listOf(java.net.InetAddress.getByName(LAN_ADDRESS)) else okhttp3.Dns.SYSTEM.lookup(hostname)
         }
 
-        val client: OkHttpClient = OkHttpClient.Builder().connectionSpecs(listOf(ConnectionSpec.MODERN_TLS)).dns(homeDns)
+        // Enforces a pinned certificate for a "Home Wi-Fi only" server ([HomePin]); videos use it too.
+        val client: OkHttpClient = HomePin.secure(OkHttpClient.Builder()).connectionSpecs(listOf(ConnectionSpec.MODERN_TLS)).dns(homeDns)
             .connectTimeout(15, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
         private val quick = client.newBuilder().connectTimeout(2, TimeUnit.SECONDS).readTimeout(3, TimeUnit.SECONDS).build()
 
