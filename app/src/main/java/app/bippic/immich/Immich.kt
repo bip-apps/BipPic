@@ -89,6 +89,16 @@ class Immich private constructor(private val context: Context) {
         runCatching { post(base, "/api/auth/logout", JSONObject(), auth = "Bearer" to token) }   // end the sign-in session
     }
 
+    /**
+     * A kid's phone signed in by QR code: the family server made this phone's own key for that kid (no
+     * email, no password). Kept like any other key; no sign-in name is stored (a kid has none to show).
+     */
+    fun adoptKey(key: String, userId: String, name: String) {
+        vault.put("immich_key", key.toByteArray())
+        prefs.edit().putString("user_id", userId).putString("user_name", name).putString("user_email", "").apply()
+        route = null
+    }
+
     fun signOut() {
         vault.remove("immich_key")
         prefs.edit().remove("user_id").remove("user_name").remove("user_email").apply()

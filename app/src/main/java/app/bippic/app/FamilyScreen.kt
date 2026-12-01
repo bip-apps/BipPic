@@ -86,7 +86,10 @@ fun FamilyScreen(onBack: () -> Unit) {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 5.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp))
                     .background(Palette.card).padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("${r.name} wants to join as ${roleNames[r.role]}", fontWeight = FontWeight.SemiBold)
-                    Text(r.email + (r.invitedBy?.let { " · invited by $it" } ?: ""), fontSize = 12.sp, color = Palette.muted)
+                    Text((if (r.noEmail) "No email: a kid's sign-in code" else r.email) + (r.invitedBy?.let { " · invited by $it" } ?: ""),
+                        fontSize = 12.sp, color = Palette.muted)
+                    if (r.noEmail) Text("Approving makes their account; their phone then signs in by itself.", fontSize = 12.sp,
+                        color = Palette.muted)
                     if (r.existingAccount) Text("Already has photos here: approving links that account (only if this is really them).",
                         fontSize = 12.sp, color = Palette.muted)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -104,7 +107,7 @@ fun FamilyScreen(onBack: () -> Unit) {
                     contentAlignment = Alignment.Center) { Text(m.name.take(1).uppercase(), color = Palette.ground, fontWeight = FontWeight.Bold) }
                 Column(Modifier.weight(1f).padding(start = 12.dp)) {
                     Text(m.name, fontWeight = FontWeight.SemiBold)
-                    Text("${roleNames[m.role]} · ${m.email}", fontSize = 12.sp, color = Palette.muted)
+                    Text("${roleNames[m.role]} · " + (if (m.noEmail) "signs in by QR code" else m.email), fontSize = 12.sp, color = Palette.muted)
                 }
                 if (family.isAdmin) TextButton(onClick = { editing = m }) { Text("Manage") }
             }
@@ -121,8 +124,15 @@ fun FamilyScreen(onBack: () -> Unit) {
     }
 
     InviteFlow(inviting, onClose = { inviting = false }, onError = { error = it })
+    var newPhoneCode by remember { mutableStateOf<Family.Invite?>(null) }
+    newPhoneCode?.let { InviteQr(it, onDone = { newPhoneCode = null }) }
     editing?.let { m ->
         var confirmRemove by remember { mutableStateOf(false) }
+        // A kid with no email: their phones (each can be signed out alone), and a code for a new phone.
+        val phones by produceState<List<Family.Phone>?>(null, m.id, tick) {
+            value = if (!m.noEmail) emptyList() else
+                runCatching { withContext(Dispatchers.IO) { family.phones(m.id) } }.getOrDefault(emptyList())
+        }
         AlertDialog(
             onDismissRequest = { editing = null },
             title = { Text(m.name) },
@@ -136,6 +146,26 @@ fun FamilyScreen(onBack: () -> Unit) {
                                 Text(roleNames.getValue(role))
                             }
                         }
+                    }
+                    if (m.noEmail) {
+                        Text("Phones signed in", fontSize = 12.sp, color = Palette.muted)
+                        val list = phones.orEmpty()
+                        if (phones != null && list.isEmpty()) Text("None right now.", fontSize = 13.sp)
+                        list.forEach { p ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(p.name, Modifier.weight(1f), fontSize = 14.sp)
+                                TextButton(onClick = { act { family.signOutPhone(m.id, p.id) } }) { Text("Sign out", color = MaterialThemeError) }
+                            }
+                        }
+                        OutlinedButton(onClick = {
+                            editing = null
+                            scope.launch {
+                                runCatching { withContext(Dispatchers.IO) { family.kidSignInCode(m.id) } }
+                                    .onSuccess { newPhoneCode = it }.onFailure { error = it.message }
+                            }
+                        }, modifier = Modifier.fillMaxWidth()) { Text("Sign in on a new phone") }
+                        Text("A lost phone: sign it out here. Their photos stay; a new phone gets a new code.", fontSize = 12.sp,
+                            color = Palette.muted)
                     }
                     if (confirmRemove) Text("${m.name} won't be able to sign in any more. Their photos are kept 7 days on the server, " +
                         "then deleted. Sure?", color = Palette.amber, fontSize = 13.sp)
@@ -161,35 +191,48 @@ fun InviteFlow(open: Boolean, onClose: () -> Unit, onError: (String?) -> Unit) {
     val family = remember { Family.get(context) }
     val scope = rememberCoroutineScope()
     var invite by remember { mutableStateOf<Family.Invite?>(null) }
-    if (open) InviteDialog(canVideos = family.canInviteVideos, onDismiss = onClose) { name, role, videos, age ->
+    if (open) InviteDialog(canVideos = family.canInviteVideos, onDismiss = onClose) { name, role, videos, age, noEmail ->
         onClose()
         scope.launch {
-            runCatching { withContext(Dispatchers.IO) { family.invite(name, role, videos, age) } }
+            runCatching { withContext(Dispatchers.IO) { family.invite(name, role, videos, age, noEmail) } }
                 .onSuccess { invite = it; onError(it.videosProblem) }.onFailure { onError(it.message) }
         }
     }
-    invite?.let { (_, qrLink, _, approved, videos) ->
+    invite?.let { InviteQr(it, onDone = { invite = null }) }
+}
+
+/** The invite's QR code (also a kid's sign-in code), with what it does and how long it works. */
+@Composable
+private fun InviteQr(inv: Family.Invite, onDone: () -> Unit) {
+    val context = LocalContext.current
+    inv.let { (_, qrLink, _, approved, videos) ->
+        val noEmail = inv.noEmail
         // One code for everyone: the invite page (their camera opens the download, or "Already have
         // BipPic? Open it"); BipPic's own "Join with an invite" scan reads it directly too.
         val qr = remember(qrLink) { BarcodeEncoder().encodeBitmap(qrLink, BarcodeFormat.QR_CODE, 900, 900) }
         AlertDialog(
-            onDismissRequest = { invite = null },
-            title = { Text("Scan with their phone") },
+            onDismissRequest = onDone,
+            title = { Text(if (noEmail) "Scan with the kid's phone" else "Scan with their phone") },
             text = {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     QrImage(qr)
                     val approveNote = if (!approved) " You'll be asked to approve them." else ""
                     Text(
-                        if (videos) "Photos and videos in one code. With their camera: a page with BipPic (photos) and " +
+                        if (noEmail) "On their phone: BipPic > \"Join with an invite\", scan this code, and they're signed in. " +
+                            "No email, no password. Works once, for 30 minutes." +
+                            (if (videos) " With their camera, the page also offers BipPlay (videos: once, for 7 days)." else "") +
+                            (if (!approved) " The family admin approves first: their phone waits, then signs in by itself." else "")
+                        else if (videos) "Photos and videos in one code. With their camera: a page with BipPic (photos) and " +
                             "BipPlay (videos), to download or open each. In BipPic or BipPlay, scanning this code works too. " +
                             "Photos: once, for 2 days; videos: once, for 7 days.$approveNote"
                         else "With their camera: a page to download BipPic, or to open it if they have it. In BipPic: " +
                             "\"Join with an invite\" reads this code too. Works once, for 2 days.$approveNote", fontSize = 13.sp)
                 }
             },
-            confirmButton = { TextButton(onClick = { invite = null }) { Text("Done") } },
+            confirmButton = { TextButton(onClick = onDone) { Text("Done") } },
+            // A kid's sign-in code is scanned next to the parent: no link to send.
             dismissButton = {
-                TextButton(onClick = {
+                if (!noEmail) TextButton(onClick = {
                     context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"
                         putExtra(Intent.EXTRA_TEXT, (if (videos) "Join our family photos and videos: " else "Join our family photos: ") + qrLink)
@@ -210,9 +253,11 @@ private fun QrImage(bmp: Bitmap) {
 }
 
 @Composable
-private fun InviteDialog(canVideos: Boolean, onDismiss: () -> Unit, onCreate: (String, String, Boolean, Int?) -> Unit) {
+private fun InviteDialog(canVideos: Boolean, onDismiss: () -> Unit, onCreate: (String, String, Boolean, Int?, Boolean) -> Unit) {
     var name by remember { mutableStateOf("") }
     var role by remember { mutableStateOf("adult") }
+    // A kid: no email and no password by default (their phone scans a sign-in code); "Has an email" is the old way.
+    var noEmail by remember { mutableStateOf(true) }
     // "Photos and videos": the same QR code also invites them to BipPlay (only when the server is linked to it).
     var videos by remember { mutableStateOf(canVideos) }
     var age by remember { mutableStateOf("") }
@@ -229,6 +274,15 @@ private fun InviteDialog(canVideos: Boolean, onDismiss: () -> Unit, onCreate: (S
                 }
                 Text(if (role == "kid") "Kids can look and back up, but can't delete or share outside the family."
                     else "Adults can do everything except manage the family.", fontSize = 12.sp, color = Palette.muted)
+                if (role == "kid") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(true to "No email", false to "Has an email").forEach { (v, label) ->
+                            if (v == noEmail) Button(onClick = {}) { Text(label) } else OutlinedButton(onClick = { noEmail = v }) { Text(label) }
+                        }
+                    }
+                    Text(if (noEmail) "Their phone scans a code and is signed in: no email, no password. You can sign it out later."
+                        else "They give their own email and make a passkey.", fontSize = 12.sp, color = Palette.muted)
+                }
                 if (canVideos) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(true to "Photos and videos", false to "Photos only").forEach { (v, label) ->
@@ -247,8 +301,8 @@ private fun InviteDialog(canVideos: Boolean, onDismiss: () -> Unit, onCreate: (S
         confirmButton = {
             val ageOk = !(videos && role == "kid") || (age.toIntOrNull() ?: 0) in 3..17
             TextButton(enabled = name.isNotBlank() && ageOk, onClick = {
-                onCreate(name, role, videos && canVideos, age.toIntOrNull()?.takeIf { it in 3..17 })
-            }) { Text("Make the QR code") }
+                onCreate(name, role, videos && canVideos, age.toIntOrNull()?.takeIf { it in 3..17 }, role == "kid" && noEmail)
+            }) { Text(if (role == "kid" && noEmail) "Make their sign-in code" else "Make the QR code") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )

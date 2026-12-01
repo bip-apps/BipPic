@@ -135,7 +135,10 @@ Check: sign out of Immich and sign in again with **"Sign in with passkey"**.
    - Immich: your avatar → **Account Settings → API Keys → New API Key**, with the permissions
      `adminUser.create`, `adminUser.read`, `adminUser.update`, `adminUser.delete`, `user.read`,
      `person.read`, `face.read` and `asset.read` (`adminUser.update`: on a "Home Wi-Fi only" server, a new
-     member chooses their password; the last three: the TV's People and Favorites rows). Copy it.
+     member chooses their password, and a kid with no email gets their phone signed in by QR code; the last
+     three: the TV's People and Favorites rows). Copy it.
+   - Keep Immich's **Password Login** on (Administration → Settings → Authentication Settings): BipPic's server
+     uses it to sign a kid's phone in (their password is random and never shown to anyone).
    - Pocket ID: **Settings → Admin → API Keys → Add**. Copy it.
 2. Settings:
 
@@ -172,7 +175,9 @@ Check: `https://photos.example.org/family/get` shows the BipPic download page.
 2. On **your** phone: install BipPic, open it, type `https://photos.example.org`, and sign in with your passkey.
    You're the family admin.
 3. Your family: in BipPic → **Family → Invite**. Send the link (WhatsApp, SMS…); they open it, install the app and
-   create their passkey; you approve them in the app.
+   create their passkey; you approve them in the app. A kid with no email: choose **Kid** and **No email**, then on
+   their phone BipPic → **Join with an invite** and scan the code: they're signed in (no email, no password).
+   New phone later? **Manage** → **Sign in on a new phone**; a lost phone: **Sign out** next to it.
 4. A Fire TV: install BipPic TV (with the **Downloader** app), open it and type `https://photos.example.org`. The TV
    shows a QR code: on your phone, BipPic → **Settings → Link a TV**, and scan it.
 

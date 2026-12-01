@@ -182,3 +182,16 @@ def test_circle_invite_made_in_bipplay(circle):
     assert join(client, other, name="Eve", email="eve@example.org").status_code == 404
     assert client.get("/join/never-made-anywhere-1234").status_code == 404
     assert client.get("/join/never-made-anywhere-1234/videos").status_code == 404
+
+
+def test_a_kid_sign_in_code_with_videos(circle):
+    """Add a kid (no email) with "Photos and videos": one QR code, BipPlay in kids mode for their age."""
+    client, fakes, bt = circle
+    inv = invite(client, name="Sam", videos=True, age=8, no_email=True).json()
+    assert inv["videos"] and inv["no_email"] and bt.created[-1]["kind"] == "kid" and bt.created[-1]["age"] == 8
+    code = code_of(inv["url"])
+    page = client.get(f"/join/{code}").text
+    assert "No email, no password" in page and "Photos: 30 minutes; videos: 7 days" in page
+    out = client.post(f"/join/{code}/kid", json={"device": "Tablet"}).json()
+    assert out["status"] == "signed_in" and out["videos_link"].startswith("bipplay://invite?")
+    assert fakes.created_immich[-1]["email"].endswith("@family.invalid")

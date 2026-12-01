@@ -23,6 +23,10 @@ class Fakes:
         self.tokens = []
         self.updated_immich = []          # (user id, body) of PUT /api/admin/users/{id}
         self.update_allowed = True        # False: the API key lacks adminUser.update
+        self.passwords = {}               # user id -> current password (Immich's own sign-in)
+        self.password_login = True        # Immich's "Password login" setting
+        self.sessions = {}                # bearer token -> user id (open Immich sessions)
+        self.api_keys = {}                # key id -> (user id, secret, body of POST /api/api-keys)
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         url = str(request.url)
@@ -33,10 +37,40 @@ class Fakes:
             if path == "/api/users/me":
                 u = self.immich_users.get(key)
                 return httpx.Response(200, json=u) if u else httpx.Response(401)
+            bearer = (request.headers.get("authorization") or "").removeprefix("Bearer ")
+            if path == "/api/auth/login":
+                assert key is None, "a sign-in as someone else never carries the admin key"
+                u = next((u for u in self.immich_users.values() if u["email"] == body["email"]), None)
+                if not self.password_login or u is None or self.passwords.get(u["id"]) != body["password"]:
+                    return httpx.Response(401, json={"message": "Incorrect email or password"})
+                token = f"sess-{uuid.uuid4().hex}"
+                self.sessions[token] = u["id"]
+                return httpx.Response(201, json={"accessToken": token, "userId": u["id"], "userEmail": u["email"],
+                                                 "name": u["name"]})
+            if path == "/api/auth/logout":
+                self.sessions.pop(bearer, None)
+                return httpx.Response(200, json={"successful": True})
+            if path == "/api/api-keys" and request.method == "POST":
+                uid = self.sessions.get(bearer)
+                if uid is None:
+                    return httpx.Response(401)
+                kid_ = f"k-{uuid.uuid4().hex[:6]}"
+                secret = f"phonekey-{uuid.uuid4().hex}"
+                self.api_keys[kid_] = (uid, secret, body)
+                self.immich_users[secret] = next(u for u in self.immich_users.values() if u["id"] == uid)
+                return httpx.Response(201, json={"secret": secret, "apiKey": {"id": kid_, "name": body["name"]}})
+            if path.startswith("/api/api-keys/") and request.method == "DELETE":
+                kid_ = path.rsplit("/", 1)[1]
+                uid = self.sessions.get(bearer)
+                if uid is None or kid_ not in self.api_keys or self.api_keys[kid_][0] != uid:
+                    return httpx.Response(404)
+                self.immich_users.pop(self.api_keys.pop(kid_)[1], None)
+                return httpx.Response(204)
             assert key == "immich-admin-secret", "admin calls must use the server's admin key"
             if path == "/api/admin/users" and request.method == "POST":
                 uid = f"u-{uuid.uuid4().hex[:6]}"
                 self.created_immich.append(body)
+                self.passwords[uid] = body["password"]
                 self.immich_users[f"key-{uid}"] = {"id": uid, "email": body["email"], "name": body["name"], "isAdmin": False}
                 return httpx.Response(201, json={"id": uid})
             if path == "/api/admin/users" and request.method == "GET":
@@ -45,6 +79,8 @@ class Fakes:
                 if not self.update_allowed:
                     return httpx.Response(403, json={"message": "Missing required permission: adminUser.update"})
                 self.updated_immich.append((path.rsplit("/", 1)[1], body))
+                if "password" in body:
+                    self.passwords[path.rsplit("/", 1)[1]] = body["password"]
                 return httpx.Response(200, json={})
             if path.startswith("/api/admin/users/") and request.method == "DELETE":
                 self.deleted_immich.append(path.rsplit("/", 1)[1])

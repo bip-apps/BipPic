@@ -3,6 +3,12 @@
 Accounts live in Immich (photos) and Pocket ID (passkeys). This module creates them when the
 admin approves, and hands the new person a one-time link to set up their passkey.
 
+Kids with no email and no password (owner, 2026-12-01): a kid's sign-in QR code carries only a
+one-time code (30 minutes, hashed here). The kid's phone redeems it and gets its own Immich API key
+for that kid, made here through a short Immich session (random password, never kept or shown);
+the key is handed over once and only its hash is kept, so each phone can be signed out alone.
+Such a kid has an internal sign-in name (kid-...@family.invalid, never shown) and no Pocket ID user.
+
 The BipPic app authenticates here with its own Immich API key: the server asks Immich who
 that is (GET /api/users/me), so there is no extra password or token to manage.
 """
@@ -31,6 +37,24 @@ ROLES = ("admin", "adult", "kid")
 UNREACHABLE = "BipPlay's home server can't be reached right now. Try again later."
 INVITE_HOURS = 48
 SETUP_LINK_SECONDS = 15 * 60
+# A kid's sign-in QR code (no email, no password; owner, 2026-12-01): scanned at once, next to the parent.
+KID_CODE_MINUTES = 30
+# Kids with no email get an internal sign-in name in Immich. ".invalid" is reserved (RFC 2606): it can
+# never be a real address nor receive mail. Never shown in the app or the API.
+KID_EMAIL_DOMAIN = "family.invalid"
+# The phone key handed to a kid's phone: the same permissions as the app's own key (Immich.PERMISSIONS
+# in the app), made on the server because the kid has no password or passkey to make it with.
+KID_KEY_PERMISSIONS = [
+    "asset.read", "asset.view", "asset.download", "asset.upload", "asset.update", "asset.delete",
+    "timeline.read", "album.read", "album.create", "albumAsset.create", "person.read", "person.update",
+    "memory.read", "user.read", "partner.read", "map.read", "server.about",
+    "albumUser.create", "userProfileImage.read",
+    "partner.create", "partner.delete",
+]
+
+
+def is_kid_email(email: str) -> bool:
+    return (email or "").strip().lower().endswith("@" + KID_EMAIL_DOMAIN)
 
 
 @dataclass
@@ -60,6 +84,16 @@ class InviteIn(BaseModel):
     videos: bool = False
     # A kid's age, for BipPlay's kids mode (the safe channels for that age); not kept here.
     age: Optional[int] = Field(default=None, ge=3, le=17)
+    # A kid with no email and no password: the QR code signs their phone in directly (role kid only).
+    no_email: bool = False
+
+
+class KidSignIn(BaseModel):
+    device: str = Field(default="phone", max_length=60)      # the phone's model, to tell the kid's phones apart
+
+
+class KidKeyIn(KidSignIn):
+    secret: str = Field(min_length=1, max_length=200)
 
 
 class JoinIn(BaseModel):
@@ -159,6 +193,8 @@ def family_router(db: Database, cfg: FamilyConfig) -> APIRouter:
         if not x_api_key:
             raise HTTPException(401, "missing key")
         k = _h(x_api_key)
+        if db.r.execute("SELECT 1 FROM kid_devices WHERE key_hash = ? AND revoked_at IS NOT NULL", (k,)).fetchone():
+            raise HTTPException(401, "this phone was signed out")       # a kid's phone the parent signed out
         hit = who_cache.get(k)
         if hit and time.monotonic() - hit[0] < 60:
             me = hit[1]
@@ -185,8 +221,10 @@ def family_router(db: Database, cfg: FamilyConfig) -> APIRouter:
         return m
 
     def public_member(row) -> dict:
-        return {"id": row["immich_id"], "name": row["name"], "email": row["email"], "role": row["role"],
-                "status": row["status"], "since": row["created_at"]}
+        # A kid with no email: their internal sign-in name is never shown (email ""; no_email true).
+        qr = bool(row["qr_only"]) or is_kid_email(row["email"])
+        return {"id": row["immich_id"], "name": row["name"], "email": "" if qr else row["email"], "role": row["role"],
+                "status": row["status"], "since": row["created_at"], "no_email": qr}
 
     # ----- creating accounts -----
 
@@ -204,8 +242,22 @@ def family_router(db: Database, cfg: FamilyConfig) -> APIRouter:
 
     def provision(c, req) -> None:
         """Creates (or links, when the person already has one: owner, 2026-11-25) the Immich account
-        and the Pocket ID user for an approved request."""
+        and the Pocket ID user for an approved request. A kid with no email gets only the photo
+        account (internal sign-in name, random password nobody knows) and no Pocket ID user, so no
+        passkey or password sign-in can ever reach it: only the phones their parent signs in by QR code."""
         email = req["email"].strip().lower()
+        if req["qr_only"]:
+            resp = immich("POST", "/api/admin/users", json={
+                "email": email, "name": req["name"], "password": secrets.token_urlsafe(32),
+                "shouldChangePassword": False, "notify": False})
+            if resp.status_code >= 400:
+                raise HTTPException(502, f"photo server: HTTP {resp.status_code}")
+            immich_id = resp.json()["id"]
+            c.execute("INSERT INTO members (immich_id, email, name, role, pocket_id, status, created_at, qr_only) "
+                      "VALUES (?,?,?,?,NULL,'active',?,1)", (immich_id, email, req["name"], req["role"], now()))
+            c.execute("UPDATE join_requests SET status = 'approved', immich_id = ?, decided_at = ? WHERE id = ?",
+                      (immich_id, now(), req["id"]))
+            return
         existing = immich_user_by_email(email)
         if existing is not None:
             immich_id = existing["id"]
@@ -231,6 +283,55 @@ def family_router(db: Database, cfg: FamilyConfig) -> APIRouter:
         c.execute("UPDATE join_requests SET status = 'approved', immich_id = ?, pocket_id = ?, decided_at = ? WHERE id = ?",
                   (immich_id, pocket_user["id"], now(), req["id"]))
 
+    # ----- kids with no email: a key per phone, made here (owner, 2026-12-01) -----
+
+    def kid_session(kid: dict) -> str:
+        """A short Immich session as the kid, to manage their phone keys: a new random password (never
+        kept, never shown; adminUser.update, already needed for "Home Wi-Fi only" passwords), then
+        Immich's own sign-in. The caller ends it with kid_logout()."""
+        password = secrets.token_urlsafe(32)
+        resp = immich("PUT", f"/api/admin/users/{kid['immich_id']}", json={"password": password, "shouldChangePassword": False})
+        if resp.status_code == 403:
+            raise HTTPException(503, "The family admin must add the permission adminUser.update to BipPic's "
+                                     "Immich API key (Immich: Account Settings > API Keys).")
+        if resp.status_code >= 400:
+            raise HTTPException(502, f"photo server: HTTP {resp.status_code}")
+        login = cfg.client.post(cfg.immich_url + "/api/auth/login", json={"email": kid["email"], "password": password})
+        if login.status_code in (400, 401):
+            raise HTTPException(503, "Kid sign-in needs Immich's password login on (Immich: Administration > Settings > "
+                                     "Authentication Settings > Password Login). The kid's password is random and never shown.")
+        if login.status_code >= 400:
+            raise HTTPException(502, f"photo server: HTTP {login.status_code}")
+        return login.json()["accessToken"]
+
+    def kid_logout(token: str) -> None:
+        try:
+            cfg.client.post(cfg.immich_url + "/api/auth/logout", headers={"Authorization": f"Bearer {token}"})
+        except httpx.HTTPError:
+            pass
+
+    def kid_phone(c, kid: dict, device: str) -> dict:
+        """Signs one phone in as this kid: a new Immich API key for that phone only (handed over once,
+        only its hash kept here, so the parent can sign that phone out alone later)."""
+        device = re.sub(r"[\x00-\x1f]", "", device or "").strip()[:60] or "phone"
+        token = kid_session(kid)
+        try:
+            resp = cfg.client.post(cfg.immich_url + "/api/api-keys", headers={"Authorization": f"Bearer {token}"},
+                                   json={"name": f"BipPic · {device} · {secrets.token_hex(2)}", "permissions": KID_KEY_PERMISSIONS})
+        finally:
+            kid_logout(token)
+        if resp.status_code >= 400:
+            raise HTTPException(502, f"photo server: HTTP {resp.status_code}")
+        data = resp.json()
+        key = data["secret"]
+        c.execute("INSERT INTO kid_devices (immich_id, key_id, key_hash, name, created_at) VALUES (?,?,?,?,?)",
+                  (kid["immich_id"], data.get("id") or (data.get("apiKey") or {}).get("id"), _h(key), device, now()))
+        return {"status": "signed_in", "key": key, "user_id": kid["immich_id"], "name": kid["name"]}
+
+    def kid_member(c, immich_id: str):
+        row = c.execute("SELECT * FROM members WHERE immich_id = ? AND status = 'active'", (immich_id,)).fetchone()
+        return dict(row) if row is not None and (row["qr_only"] or is_kid_email(row["email"])) else None
+
     # ----- invites (any member except kids; admin's are approved in advance) -----
 
     @r.post("/family/invites")
@@ -241,9 +342,12 @@ def family_router(db: Database, cfg: FamilyConfig) -> APIRouter:
             raise HTTPException(403, "only the family admin can invite to videos too")
         if body.videos and cfg.videos is None:
             raise HTTPException(409, "BipPlay isn't linked to this server: invite to photos only")
+        if body.no_email and body.role != "kid":
+            raise HTTPException(422, "Only a kid can join with no email")
         code = secrets.token_urlsafe(18)
         approved = 1 if m["role"] == "admin" else 0
-        expires = now() + INVITE_HOURS * 3600
+        # A kid's sign-in QR code is scanned right away, next to the parent: short-lived.
+        expires = now() + (KID_CODE_MINUTES * 60 if body.no_email else INVITE_HOURS * 3600)
         videos, problem = None, None
         if body.videos:
             # The video half first, with the code worked out from this one (nothing secret stored here).
@@ -254,12 +358,14 @@ def family_router(db: Database, cfg: FamilyConfig) -> APIRouter:
             except Unreachable as e:
                 problem = f"Photos only: {e or 'BipPlay is not reachable right now'}. Try again later for videos."
         with db.tx() as c:
-            c.execute("INSERT INTO invites (code_hash, inviter_id, name, role, approved, expires_at, used, created_at, videos) "
-                      "VALUES (?,?,?,?,?,?,0,?,?)", (_h(code), m["immich_id"], body.name.strip(), body.role, approved, expires,
-                                                     now(), 1 if videos else 0))
+            c.execute("INSERT INTO invites (code_hash, inviter_id, name, role, approved, expires_at, used, created_at, videos, "
+                      "kid_qr) VALUES (?,?,?,?,?,?,0,?,?,?)",
+                      (_h(code), m["immich_id"], body.name.strip(), body.role, approved, expires, now(),
+                       1 if videos else 0, 1 if body.no_email else 0))
         out = {"url": f"{cfg.public_url}/join/{code}", "app_link": app_link(cfg.public_url, code, cfg.tls_fingerprint),
                "qr_link": qr_link(cfg.public_url, code, cfg.tls_fingerprint),
-               "approved": bool(approved), "expires_at": expires, "videos": videos is not None}
+               "approved": bool(approved), "expires_at": expires, "videos": videos is not None,
+               "no_email": body.no_email}
         if videos is not None:
             out["videos_link"] = videos.get("app_link")      # BipPlay's own link (only for the admin's phone)
         if problem:
@@ -316,6 +422,15 @@ def family_router(db: Database, cfg: FamilyConfig) -> APIRouter:
 
     # ----- the join page (public, opened by scanning the QR code) -----
 
+    def setup_step(inv) -> str:
+        if inv["kid_qr"]:
+            return "<li>That's all: BipPic signs them in. No email, no password.</li>"
+        return "<li>Create your profile and your passkey (your fingerprint or face, no password).</li>"
+
+    def lifetime(inv) -> str:
+        return ("This code works once and expires in 30 minutes." if inv["kid_qr"]
+                else "This link works once and expires in 2 days.")
+
     @r.get("/join/{code}", response_class=HTMLResponse)
     def join_page(code: str):
         inv = find_invite(code)
@@ -327,6 +442,7 @@ def family_router(db: Database, cfg: FamilyConfig) -> APIRouter:
         who = html.escape(inviter["name"] if inviter else "Your family")
         name = html.escape(inv["name"])
         open_app = html.escape(app_link(cfg.public_url, code, cfg.tls_fingerprint))
+        last_step, lasts = setup_step(inv), lifetime(inv)
         return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Join BipPic</title>
 <style>body{{margin:0;background:#0B0F14;color:#E8EDF3;font:16px/1.5 system-ui,sans-serif}}
@@ -339,8 +455,8 @@ a.o{{background:none;color:#8AB4FF;border:1px solid #8AB4FF;margin-top:-8px}}ol{
 <a class="b o" href="{open_app}">Already have BipPic? Open it</a>
 <ol><li>Open the downloaded file and allow installing it (Android asks once).</li>
 <li>Open BipPic, tap <b>Join with an invite</b> and scan the same QR code again.</li>
-<li>Create your profile and your passkey (your fingerprint or face, no password).</li></ol>
-<p>This link works once and expires in 2 days.</p></main></body></html>"""
+{last_step}</ol>
+<p>{lasts}</p></main></body></html>"""
 
     def circle_page(code: str, inv) -> HTMLResponse:
         """Photos and videos in one invite: step 1 BipPic, step 2 BipPlay, each shown while it is
@@ -361,7 +477,7 @@ a.o{{background:none;color:#8AB4FF;border:1px solid #8AB4FF;margin-top:-8px}}ol{
 <a class="b o" href="{open_app}">Already have BipPic? Open it</a>
 <ol><li>Open the downloaded file and allow installing it (Android asks once).</li>
 <li>Open BipPic, tap <b>Join with an invite</b> and scan the same QR code again.</li>
-<li>Create your profile and your passkey (your fingerprint or face, no password).</li></ol>"""
+{setup_step(inv)}</ol>"""
         else:
             step1 = """<h2>1 · Photos: BipPic</h2><p>This part of the invite is already used or expired. Joined already?
 Sign in to BipPic. Otherwise ask for a new invite.</p>"""
@@ -375,7 +491,7 @@ Sign in to BipPic. Otherwise ask for a new invite.</p>"""
 <body><main><h1>Hi {name}</h1><p>{who} invites you to the family's photos and videos, two apps on the family's own server.</p>
 {step1}
 {step2}
-<p>Each part works once, for one phone. Photos: 2 days; videos: 7 days.</p></main></body></html>""",
+<p>Each part works once, for one phone. Photos: {'30 minutes' if inv['kid_qr'] else '2 days'}; videos: 7 days.</p></main></body></html>""",
                             headers={"Cache-Control": "no-store"})
 
     @r.get("/join/{code}/videos")
@@ -404,13 +520,19 @@ Sign in to BipPic. Otherwise ask for a new invite.</p>"""
     def join(code: str, body: JoinIn, request: Request):
         limit(request.client.host if request.client else "?")
         email = body.email.strip().lower()
+        if is_kid_email(email):
+            raise HTTPException(422, "Use a real email address")
         secret = secrets.token_urlsafe(24)
         circle = find_invite(code)            # also makes the photo half of a circle invite made in BipPlay
         with db.tx() as c:
             inv = live_invite(c, code)
+            if inv["kid_qr"]:
+                raise HTTPException(409, "This is a kid's sign-in code: no email needed. Update BipPic, then tap "
+                                         "Join with an invite and scan it again.")
             if c.execute("SELECT 1 FROM members WHERE email = ?", (email,)).fetchone():
                 # Often a child given a parent's email: say how to make it their own (+name).
-                raise HTTPException(409, "This email is already in the family. Sign in instead. For a child, use a "
+                raise HTTPException(409, "This email is already in the family. Sign in instead. For a child, ask for "
+                                         "a kid's sign-in QR code (Family > Invite > Kid: no email needed), or use a "
                                          "parent's email with +name added, like parent+sam@example.org.")
             c.execute("UPDATE invites SET used = 1 WHERE id = ?", (inv["id"],))
             rid = c.execute("INSERT INTO join_requests (invite_id, name, email, role, status, poll_hash, created_at) "
@@ -430,12 +552,90 @@ Sign in to BipPic. Otherwise ask for a new invite.</p>"""
             out["videos_link"] = videos_app_link(cfg.videos.videos_code(code), vinfo)
         return out
 
+    # ----- a kid's sign-in QR code, scanned in BipPic (no email, no password, no passkey) -----
+
+    @r.get("/join/{code}/about")
+    def join_about(code: str, request: Request):
+        """What BipPic's scanner needs to know before asking anything: a kid's sign-in code (signs
+        in at once) or an invite (profile form). 404 for anything not valid now."""
+        limit("about:" + (request.client.host if request.client else "?"))
+        inv = find_invite(code)
+        if not photos_valid(inv):
+            raise HTTPException(404, "This invite is not valid any more. Ask for a new one.")
+        return JSONResponse({"kid": bool(inv["kid_qr"]), "name": inv["name"]}, headers={"Cache-Control": "no-store"})
+
+    @r.post("/join/{code}/kid")
+    def join_kid(code: str, body: KidSignIn, request: Request):
+        """The kid's phone scanned the code: used once, then that phone gets its own key for this kid
+        only (a new kid: their photo account is made now; again for a kid already in the family: a new
+        phone for that same account). Made by someone other than the admin: waits for the admin, then
+        the phone fetches its key with POST /join/requests/{id}/kid."""
+        limit("kid:" + (request.client.host if request.client else "?"))
+        circle = find_invite(code)
+        with db.tx() as c:
+            inv = live_invite(c, code)
+            if not inv["kid_qr"]:
+                raise HTTPException(409, "This invite asks for a name and an email: it's not a kid's sign-in code.")
+            c.execute("UPDATE invites SET used = 1 WHERE id = ?", (inv["id"],))
+            if inv["kid_id"]:
+                kid = kid_member(c, inv["kid_id"])
+                if kid is None:
+                    raise HTTPException(404, "This kid is not in the family any more.")
+                out = kid_phone(c, kid, body.device)
+            else:
+                secret = secrets.token_urlsafe(24)
+                email = f"kid-{secrets.token_hex(8)}@{KID_EMAIL_DOMAIN}"
+                rid = c.execute("INSERT INTO join_requests (invite_id, name, email, role, status, poll_hash, created_at, "
+                                "qr_only) VALUES (?,?,?,'kid','pending',?,?,1)",
+                                (inv["id"], inv["name"], email, _h(secret), now())).lastrowid
+                if inv["approved"]:
+                    provision(c, c.execute("SELECT * FROM join_requests WHERE id = ?", (rid,)).fetchone())
+                    kid = kid_member(c, c.execute("SELECT immich_id FROM join_requests WHERE id = ?", (rid,)).fetchone()[0])
+                    try:
+                        out = kid_phone(c, kid, body.device)
+                    except HTTPException:
+                        # Nothing half-made: the new, empty photo account goes again (the code stays unused).
+                        immich("DELETE", f"/api/admin/users/{kid['immich_id']}", json={"force": True})
+                        raise
+                    c.execute("UPDATE join_requests SET setup_done = 1 WHERE id = ?", (rid,))
+                else:
+                    out = {"status": "pending", "request_id": rid, "secret": secret}
+        vinfo, _ = videos_info(circle, code)
+        if vinfo is not None:
+            out["videos_link"] = videos_app_link(cfg.videos.videos_code(code), vinfo)
+        return JSONResponse(out, headers={"Cache-Control": "no-store"})
+
+    @r.post("/join/requests/{rid}/kid")
+    def join_kid_key(rid: int, body: KidKeyIn, request: Request):
+        """A kid's sign-in code someone other than the admin made: once the admin approved, the phone
+        that scanned it gets its key, once, within 2 days of the approval."""
+        limit("kidkey:" + (request.client.host if request.client else "?"))
+        with db.tx() as c:
+            req = c.execute("SELECT * FROM join_requests WHERE id = ?", (rid,)).fetchone()
+            if req is None or req["poll_hash"] != _h(body.secret) or not req["qr_only"]:
+                raise HTTPException(404, "unknown request")
+            if req["status"] != "approved":
+                raise HTTPException(409, "Not approved (yet)")
+            if req["setup_done"]:
+                raise HTTPException(409, "This phone is already signed in. To sign in again, ask for a new code.")
+            if (req["decided_at"] or 0) + INVITE_HOURS * 3600 < now():
+                raise HTTPException(410, "Too late. Ask for a new kid's sign-in code.")
+            kid = kid_member(c, req["immich_id"])
+            if kid is None:
+                raise HTTPException(404, "This kid is not in the family any more.")
+            out = kid_phone(c, kid, body.device)
+            c.execute("UPDATE join_requests SET setup_done = 1 WHERE id = ?", (rid,))
+        return JSONResponse(out, headers={"Cache-Control": "no-store"})
+
     @r.get("/join/requests/{rid}")
     def join_status(rid: int, secret: str):
         with db.tx() as c:
             req = c.execute("SELECT * FROM join_requests WHERE id = ?", (rid,)).fetchone()
             if req is None or req["poll_hash"] != _h(secret):
                 raise HTTPException(404, "unknown request")
+            if req["qr_only"]:
+                # A kid with no email: no passkey link; once approved, the phone fetches its key.
+                return {"status": req["status"], "name": req["name"], "email": "", "kid": True}
             out = {"status": req["status"], "name": req["name"], "email": req["email"]}
             if req["status"] == "approved" and not req["setup_done"]:
                 # A fresh one-time link to create the passkey (Pocket ID keeps it 15 minutes).
@@ -454,6 +654,9 @@ Sign in to BipPic. Otherwise ask for a new invite.</p>"""
             req = c.execute("SELECT * FROM join_requests WHERE id = ?", (rid,)).fetchone()
             if req is None or req["poll_hash"] != _h(body.secret):
                 raise HTTPException(404, "unknown request")
+            if req["qr_only"]:
+                # A kid with no email never gets a password (only phones signed in by their parent's QR code).
+                raise HTTPException(409, "A kid's account has no password: their phone is signed in by QR code.")
             if req["status"] != "approved":
                 raise HTTPException(409, "Not approved (yet)")
             if req["setup_done"]:
@@ -563,10 +766,13 @@ Sign in to BipPic. Otherwise ask for a new invite.</p>"""
         rows = db.r.execute(
             "SELECT j.*, m.name AS inviter FROM join_requests j JOIN invites i ON i.id = j.invite_id "
             "LEFT JOIN members m ON m.immich_id = i.inviter_id WHERE j.status = 'pending' ORDER BY j.created_at").fetchall()
-        known = {(u.get("email") or "").strip().lower() for u in immich("GET", "/api/admin/users").json()} if rows else set()
+        with_email = [x for x in rows if not x["qr_only"]]
+        known = {(u.get("email") or "").strip().lower() for u in immich("GET", "/api/admin/users").json()} if with_email else set()
         # existing_account: this person already has photos here; approving links that account.
-        return [{"id": x["id"], "name": x["name"], "email": x["email"], "role": x["role"], "invited_by": x["inviter"],
-                 "at": x["created_at"], "existing_account": x["email"].strip().lower() in known} for x in rows]
+        # no_email: a kid's sign-in code (approving makes their account; their phone then signs in by itself).
+        return [{"id": x["id"], "name": x["name"], "email": "" if x["qr_only"] else x["email"], "role": x["role"],
+                 "invited_by": x["inviter"], "at": x["created_at"], "no_email": bool(x["qr_only"]),
+                 "existing_account": not x["qr_only"] and x["email"].strip().lower() in known} for x in rows]
 
     @r.post("/family/requests/{rid}/approve")
     def approve(rid: int, a: dict = Depends(admin)):
@@ -599,6 +805,54 @@ Sign in to BipPic. Otherwise ask for a new invite.</p>"""
                 c.execute("UPDATE members SET role = ? WHERE immich_id = ?", (body.role, immich_id))
         return {"ok": True}
 
+    # ----- a kid with no email: sign in again on a new phone, or sign a lost phone out (admin) -----
+
+    @r.post("/family/members/{immich_id}/sign-in-code")
+    def kid_sign_in_code(immich_id: str, a: dict = Depends(admin)):
+        """A new one-time QR code for a kid already in the family (a new or reset phone): the same
+        account, a new key for that phone. Only for kids with no email (the others sign in themselves)."""
+        code = secrets.token_urlsafe(18)
+        expires = now() + KID_CODE_MINUTES * 60
+        with db.tx() as c:
+            kid = kid_member(c, immich_id)
+            if kid is None:
+                raise HTTPException(404, "Only for a kid with no email who is in the family")
+            c.execute("INSERT INTO invites (code_hash, inviter_id, name, role, approved, expires_at, used, created_at, videos, "
+                      "kid_qr, kid_id) VALUES (?,?,?,?,1,?,0,?,0,1,?)",
+                      (_h(code), a["immich_id"], kid["name"], kid["role"], expires, now(), immich_id))
+        return {"url": f"{cfg.public_url}/join/{code}", "app_link": app_link(cfg.public_url, code, cfg.tls_fingerprint),
+                "qr_link": qr_link(cfg.public_url, code, cfg.tls_fingerprint), "approved": True,
+                "expires_at": expires, "videos": False, "no_email": True}
+
+    @r.get("/family/members/{immich_id}/phones")
+    def kid_phones(immich_id: str, a: dict = Depends(admin)):
+        rows = db.r.execute("SELECT * FROM kid_devices WHERE immich_id = ? AND revoked_at IS NULL ORDER BY created_at",
+                            (immich_id,)).fetchall()
+        return [{"id": x["id"], "name": x["name"], "since": x["created_at"]} for x in rows]
+
+    @r.delete("/family/members/{immich_id}/phones/{phone_id}")
+    def kid_phone_sign_out(immich_id: str, phone_id: int, a: dict = Depends(admin)):
+        """Signs one of the kid's phones out (lost or given away): its key is deleted in Immich, and
+        refused here at once. Their other phones stay signed in."""
+        with db.tx() as c:
+            row = c.execute("SELECT * FROM kid_devices WHERE id = ? AND immich_id = ? AND revoked_at IS NULL",
+                            (phone_id, immich_id)).fetchone()
+            if row is None:
+                raise HTTPException(404, "no such phone")
+            c.execute("UPDATE kid_devices SET revoked_at = ? WHERE id = ?", (now(), phone_id))
+            kid = kid_member(c, immich_id)
+            if kid is not None and row["key_id"]:
+                token = kid_session(kid)
+                try:
+                    resp = cfg.client.delete(cfg.immich_url + f"/api/api-keys/{row['key_id']}",
+                                             headers={"Authorization": f"Bearer {token}"})
+                finally:
+                    kid_logout(token)
+                if resp.status_code >= 400 and resp.status_code != 404:
+                    raise HTTPException(502, f"photo server: HTTP {resp.status_code}")
+            who_cache.clear()
+        return {"ok": True}
+
     @r.delete("/family/members/{immich_id}")
     def remove_member(immich_id: str, a: dict = Depends(admin)):
         """Blocks new sign-ins (Pocket ID) and moves the Immich account to deletion (Immich keeps
@@ -618,6 +872,7 @@ Sign in to BipPic. Otherwise ask for a new invite.</p>"""
             if resp.status_code >= 400:
                 raise HTTPException(502, f"photo server: HTTP {resp.status_code}")
             c.execute("UPDATE members SET status = 'removed' WHERE immich_id = ?", (immich_id,))
+            c.execute("UPDATE kid_devices SET revoked_at = ? WHERE immich_id = ? AND revoked_at IS NULL", (now(), immich_id))
             who_cache.clear()
         return {"ok": True}
 

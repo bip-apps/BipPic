@@ -196,7 +196,8 @@ private fun JoinDialog(activity: MainActivity, immich: Immich, signedIn: Boolean
                     signedIn -> Text("This phone is signed in to another circle. To join this one, sign out first " +
                         "(Settings), then open the invite again.")
                     else -> {
-                        Text("You'll give your name and email, then the circle's admin approves you.")
+                        Text("A kid's sign-in code signs this phone in at once (no email, no password). Any other invite: " +
+                            "you'll give your name and email, then the circle's admin approves you.")
                         j.fingerprint?.let { fp ->
                             Text("Home (pinned certificate): BipPic will trust only this server's own certificate, fingerprint " +
                                 "${fp.take(16)}…${fp.takeLast(8)}. Only join a circle you know.", fontSize = 12.sp, color = Palette.muted)
@@ -319,10 +320,16 @@ private fun SignInScreen(activity: MainActivity, immich: Immich, onDone: () -> U
         )
     }
 
-    // An invite the person just said OK to (JoinDialog): straight to the profile form.
+    // An invite the person just said OK to (JoinDialog): a kid's sign-in code asks only "Sign in as Sam?";
+    // any other invite goes to the profile form (also when the server is older and can't say which it is).
+    var kidJoin by remember { mutableStateOf<Pair<JoinLink.Join, String>?>(null) }
     val confirmed = activity.joinConfirmed.value
     LaunchedEffect(confirmed) {
-        if (confirmed != null) { activity.joinConfirmed.value = null; join = confirmed; waiting = false }
+        if (confirmed != null) {
+            activity.joinConfirmed.value = null; waiting = false
+            val about = withContext(Dispatchers.IO) { runCatching { family.inviteAbout(confirmed) }.getOrNull() }
+            if (about?.first == true) kidJoin = confirmed to about.second else join = confirmed
+        }
     }
 
     // Back from the passkey page.
@@ -345,7 +352,21 @@ private fun SignInScreen(activity: MainActivity, immich: Immich, onDone: () -> U
             Text("BipPic", style = MaterialTheme.typography.displaySmall)
         }
         when {
+            kidJoin != null -> KidSignIn(kidJoin!!.second, busy, onSignIn = {
+                val j = kidJoin!!.first
+                run {
+                    val status = withContext(Dispatchers.IO) { family.redeemKid(j) }
+                    kidJoin = null
+                    if (status == "signed_in") onDone() else { waiting = true }
+                }
+            }, onCancel = { kidJoin = null })
             waiting -> JoinWaiting(activity, family, pinnedHome, busy, onPasskeyReady = { startPasskey() },
+                onKidApproved = {
+                    run {
+                        withContext(Dispatchers.IO) { family.finishKidJoin() }
+                        onDone()
+                    }
+                },
                 onChoosePassword = { chosen ->
                     run {
                         withContext(Dispatchers.IO) {
@@ -440,16 +461,27 @@ private fun JoinForm(busy: Boolean, onSend: (String, String) -> Unit, onCancel: 
     OutlinedTextField(name, { name = it.take(40) }, label = { Text("Your name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
     OutlinedTextField(email, { email = it.trim() }, label = { Text("Email") }, singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = Modifier.fillMaxWidth())
-    // Every account needs its own email (it is the sign-in name); a child often has none (owner's test guide, 2026-12-01).
-    Text("A child without email? Use a parent's with +name added, like parent+sam@example.org.", fontSize = 12.sp,
+    // A child with no email signs in with a kid's sign-in QR code instead (owner, 2026-12-01).
+    Text("A child without email? Ask for a kid's sign-in QR code instead: no email or password needed.", fontSize = 12.sp,
         color = Palette.muted)
     Button(enabled = !busy && name.isNotBlank() && email.contains("@"), modifier = Modifier.fillMaxWidth(),
         onClick = { onSend(name, email) }) { Text(if (busy) "Sending…" else "Send") }
     TextButton(onClick = onCancel) { Text("Cancel") }
 }
 
+/** A kid's sign-in QR code: one tap and this phone is signed in as that kid (no email, no password, no passkey). */
+@Composable
+private fun KidSignIn(name: String, busy: Boolean, onSignIn: () -> Unit, onCancel: () -> Unit) {
+    Text("Sign in as ${name.ifBlank { "this kid" }}?", fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+    Text("This code signs this phone in as ${name.ifBlank { "the kid it was made for" }}. No email, no password. " +
+        "A parent can sign this phone out from their own phone.", color = Palette.muted)
+    Button(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = onSignIn) { Text(if (busy) "Signing in…" else "Sign in") }
+    TextButton(onClick = onCancel) { Text("Cancel") }
+}
+
 @Composable
 private fun JoinWaiting(activity: MainActivity, family: Family, pinnedHome: Boolean, busy: Boolean, onPasskeyReady: () -> Unit,
+                        onKidApproved: () -> Unit,
                         onChoosePassword: (String) -> Unit, onPassword: () -> Unit, onCancel: () -> Unit) {
     var status by remember { mutableStateOf("pending") }
     var setupUrl by remember { mutableStateOf<String?>(null) }
@@ -475,7 +507,12 @@ private fun JoinWaiting(activity: MainActivity, family: Family, pinnedHome: Bool
         }
         else -> {
             Text("You're in!", fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-            if (pinnedHome) {
+            if (family.pendingKid) {
+                // A kid's sign-in code, now approved: this phone signs in by itself (no email, no password).
+                LaunchedEffect(Unit) { onKidApproved() }
+                Text("Signing this phone in…", color = Palette.muted)
+                OutlinedButton(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = onKidApproved) { Text("Try again") }
+            } else if (pinnedHome) {
                 // "Home Wi-Fi only" circle: passkeys need a real domain or Tailscale, so it's a password here.
                 ChoosePassword(busy, onChoosePassword)
                 TextButton(onClick = onPassword) { Text("I already have a password") }

@@ -86,4 +86,21 @@ class JoinLinkTest {
         assertNull(JoinLink.serverAddress("hello"))
         assertNull(JoinLink.serverAddress(null))
     }
+
+    @Test fun kidSignInCodeIsAnOrdinaryJoinLink() {
+        // A kid's sign-in QR code (no email) has the same forms as an invite: only a one-time code, never a key.
+        // The server's sign-in-code answer, for a "Home Wi-Fi only" server and for a domain.
+        val home = JoinLink.parse("https://192.168.1.20:7444/join/$code#fp=$fp")!!
+        assertEquals("https://192.168.1.20:7444", home.base)
+        assertEquals(code, home.code)
+        assertEquals(fp, home.fingerprint)
+        val domain = JoinLink.parse("https://photos.example.org/join/$code")!!
+        assertNull(domain.fingerprint)
+        // The phone asks the server what it is before anything: GET <base>/join/<code>/about.
+        assertEquals("https://photos.example.org/join/$code", JoinLink.qrLink(domain))
+        // Never mistaken for the server's own address (that is "Sign in with it").
+        assertNull(JoinLink.serverAddress("https://photos.example.org/join/$code"))
+        // Only the code part, no extra path such as /about or /kid.
+        assertNull(JoinLink.parse("https://photos.example.org/join/$code/kid"))
+    }
 }

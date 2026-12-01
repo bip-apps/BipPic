@@ -127,6 +127,15 @@ CREATE TABLE IF NOT EXISTS tv_pairs (     -- a TV waiting for someone to link th
     role        TEXT,
     expires_at  INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS kid_devices (  -- phones signed in with a kid's sign-in QR code (no email, no password)
+    id          INTEGER PRIMARY KEY,
+    immich_id   TEXT NOT NULL,              -- the kid's photo account
+    key_id      TEXT,                       -- Immich's id of that phone's API key (to delete it)
+    key_hash    TEXT NOT NULL UNIQUE,       -- SHA-256 of the key (the key itself is only on the phone)
+    name        TEXT NOT NULL,              -- the phone's model, as it said
+    created_at  INTEGER NOT NULL,
+    revoked_at  INTEGER
+);
 CREATE INDEX IF NOT EXISTS files_sync ON files(owner_id, seq);
 CREATE INDEX IF NOT EXISTS albums_sync ON albums(owner_id, seq);
 """
@@ -146,6 +155,12 @@ class Database:
             self.conn.execute("ALTER TABLE join_requests ADD COLUMN linked_existing INTEGER NOT NULL DEFAULT 0")
         if "videos" not in {r[1] for r in self.conn.execute("PRAGMA table_info(invites)")}:
             self.conn.execute("ALTER TABLE invites ADD COLUMN videos INTEGER NOT NULL DEFAULT 0")
+        # Kids with no email (sign-in QR codes, see family.py): flags on invites, requests and members.
+        for table, col, decl in (("invites", "kid_qr", "INTEGER NOT NULL DEFAULT 0"), ("invites", "kid_id", "TEXT"),
+                                 ("join_requests", "qr_only", "INTEGER NOT NULL DEFAULT 0"),
+                                 ("members", "qr_only", "INTEGER NOT NULL DEFAULT 0")):
+            if col not in {r[1] for r in self.conn.execute(f"PRAGMA table_info({table})")}:
+                self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
         self.lock = threading.RLock()
         self.r = _Reader(self)
 
