@@ -3,3 +3,4 @@ uvicorn[standard]==0.37.0
 httpx==0.28.1
 numpy==2.5.5
 Pillow==13.0.0
+PyNaCl==1.6.0

@@ -53,7 +53,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val roleNames = mapOf("admin" to "Admin", "adult" to "Adult", "kid" to "Kid")
+private val roleNames = mapOf("admin" to "Admin", "adult" to "Adult", "kid" to "Kid", "friend" to "Friend")
 
 @Composable
 fun FamilyScreen(onBack: () -> Unit) {
@@ -64,6 +64,7 @@ fun FamilyScreen(onBack: () -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     var inviting by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Family.Member?>(null) }
+    var newPhoneCode by remember { mutableStateOf<Family.Invite?>(null) }
 
     val data by produceState<Pair<List<Family.Member>, List<Family.JoinRequest>>?>(null, tick) {
         value = runCatching {
@@ -86,8 +87,8 @@ fun FamilyScreen(onBack: () -> Unit) {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 5.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp))
                     .background(Palette.card).padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("${r.name} wants to join as ${roleNames[r.role]}", fontWeight = FontWeight.SemiBold)
-                    Text((if (r.noEmail) "No email: a kid's sign-in code" else r.email) + (r.invitedBy?.let { " · invited by $it" } ?: ""),
-                        fontSize = 12.sp, color = Palette.muted)
+                    Text((if (r.friend) "A friend: sees only what you share with friends" else if (r.noEmail) "No email: a kid's sign-in code"
+                        else r.email) + (r.invitedBy?.let { " · invited by $it" } ?: ""), fontSize = 12.sp, color = Palette.muted)
                     if (r.noEmail) Text("Approving makes their account; their phone then signs in by itself.", fontSize = 12.sp,
                         color = Palette.muted)
                     if (r.existingAccount) Text("Already has photos here: approving links that account (only if this is really them).",
@@ -113,10 +114,16 @@ fun FamilyScreen(onBack: () -> Unit) {
             }
         }
 
+        // Friends (circles, public build): outside the family, listed apart, each with Remove.
+        if (app.bippic.BuildConfig.CIRCLES && !family.isKid) FriendsSection(tick, onChanged = { tick++ }, onError = { error = it },
+            onCode = { newPhoneCode = it })
+
         if (family.isAdmin) TvsSection(onChanged = { tick++ })
 
         if (!family.isKid) {
-            Button(onClick = { inviting = true }, modifier = Modifier.padding(18.dp).fillMaxWidth()) { Text("Invite to our family") }
+            Button(onClick = { inviting = true }, modifier = Modifier.padding(18.dp).fillMaxWidth()) {
+                Text(if (app.bippic.BuildConfig.CIRCLES) "Invite family or a friend" else "Invite to our family")
+            }
             Text(if (family.isAdmin) "Your invites are approved in advance." else "The family admin approves the people you invite.",
                 fontSize = 12.sp, color = Palette.muted, modifier = Modifier.padding(horizontal = 18.dp))
         }
@@ -124,7 +131,6 @@ fun FamilyScreen(onBack: () -> Unit) {
     }
 
     InviteFlow(inviting, onClose = { inviting = false }, onError = { error = it })
-    var newPhoneCode by remember { mutableStateOf<Family.Invite?>(null) }
     newPhoneCode?.let { InviteQr(it, onDone = { newPhoneCode = null }) }
     editing?.let { m ->
         var confirmRemove by remember { mutableStateOf(false) }
@@ -207,6 +213,7 @@ private fun InviteQr(inv: Family.Invite, onDone: () -> Unit) {
     val context = LocalContext.current
     inv.let { (_, qrLink, _, approved, videos) ->
         val noEmail = inv.noEmail
+        val friend = inv.friend
         // One code for everyone: the invite page (their camera opens the download, or "Already have
         // BipPic? Open it"); BipPic's own "Join with an invite" scan reads it directly too.
         val qr = remember(qrLink) { BarcodeEncoder().encodeBitmap(qrLink, BarcodeFormat.QR_CODE, 900, 900) }
@@ -218,7 +225,11 @@ private fun InviteQr(inv: Family.Invite, onDone: () -> Unit) {
                     QrImage(qr)
                     val approveNote = if (!approved) " You'll be asked to approve them." else ""
                     Text(
-                        if (noEmail) "On their phone: BipPic > \"Join with an invite\", scan this code, and they're signed in. " +
+                        if (friend) "With their camera: a page to download BipPic, or to open it. In BipPic: \"Join with an invite\" " +
+                            "reads this code too, and they're in as a friend: no email, no password. They see only what you " +
+                            "share with friends. Works once, for 2 days." +
+                            (if (!approved) " The family admin approves first: their phone waits, then opens by itself." else "")
+                        else if (noEmail) "On their phone: BipPic > \"Join with an invite\", scan this code, and they're signed in. " +
                             "No email, no password. Works once, for 30 minutes." +
                             (if (videos) " With their camera, the page also offers BipPlay (videos: once, for 7 days)." else "") +
                             (if (!approved) " The family admin approves first: their phone waits, then signs in by itself." else "")
@@ -235,7 +246,8 @@ private fun InviteQr(inv: Family.Invite, onDone: () -> Unit) {
                 if (!noEmail) TextButton(onClick = {
                     context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"
-                        putExtra(Intent.EXTRA_TEXT, (if (videos) "Join our family photos and videos: " else "Join our family photos: ") + qrLink)
+                        putExtra(Intent.EXTRA_TEXT, (if (friend) "See the photos we share with you: " else if (videos)
+                            "Join our family photos and videos: " else "Join our family photos: ") + qrLink)
                     }, "Send the invite"))
                 }) { Text("Send as a link") }
             },
@@ -268,12 +280,17 @@ private fun InviteDialog(canVideos: Boolean, onDismiss: () -> Unit, onCreate: (S
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(name, { name = it.take(40) }, label = { Text("Their name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("adult" to "Adult", "kid" to "Kid").forEach { (r, label) ->
+                    (listOf("adult" to "Adult", "kid" to "Kid") +
+                        if (app.bippic.BuildConfig.CIRCLES) listOf("friend" to "Friend") else emptyList()).forEach { (r, label) ->
                         if (r == role) Button(onClick = {}) { Text(label) } else OutlinedButton(onClick = { role = r }) { Text(label) }
                     }
                 }
-                Text(if (role == "kid") "Kids can look and back up, but can't delete or share outside the family."
-                    else "Adults can do everything except manage the family.", fontSize = 12.sp, color = Palette.muted)
+                Text(when (role) {
+                    "kid" -> "Kids can look and back up, but can't delete or share outside the family."
+                    "friend" -> "Not in the family: they see only what you share with friends (large copies, town only, no " +
+                        "names of people), and can like and comment. No email, no password: their phone scans the code."
+                    else -> "Adults can do everything except manage the family."
+                }, fontSize = 12.sp, color = Palette.muted)
                 if (role == "kid") {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(true to "No email", false to "Has an email").forEach { (v, label) ->
@@ -283,7 +300,7 @@ private fun InviteDialog(canVideos: Boolean, onDismiss: () -> Unit, onCreate: (S
                     Text(if (noEmail) "Their phone scans a code and is signed in: no email, no password. You can sign it out later."
                         else "They give their own email and make a passkey.", fontSize = 12.sp, color = Palette.muted)
                 }
-                if (canVideos) {
+                if (canVideos && role != "friend") {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(true to "Photos and videos", false to "Photos only").forEach { (v, label) ->
                             if (v == videos) Button(onClick = {}) { Text(label) } else OutlinedButton(onClick = { videos = v }) { Text(label) }
@@ -299,15 +316,71 @@ private fun InviteDialog(canVideos: Boolean, onDismiss: () -> Unit, onCreate: (S
             }
         },
         confirmButton = {
-            val ageOk = !(videos && role == "kid") || (age.toIntOrNull() ?: 0) in 3..17
+            val ageOk = !(videos && canVideos && role == "kid") || (age.toIntOrNull() ?: 0) in 3..17
             TextButton(enabled = name.isNotBlank() && ageOk, onClick = {
-                onCreate(name, role, videos && canVideos, age.toIntOrNull()?.takeIf { it in 3..17 }, role == "kid" && noEmail)
+                onCreate(name, role, videos && canVideos && role != "friend", age.toIntOrNull()?.takeIf { it in 3..17 }, role == "kid" && noEmail)
             }) { Text(if (role == "kid" && noEmail) "Make their sign-in code" else "Make the QR code") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
 
+
+/**
+ * Friends (circles, public build): people outside the family who see only what's shared with friends. The admin,
+ * or whoever invited a friend, can give them a code for a new phone or remove them (their phones are signed out
+ * at once and they leave every share).
+ */
+@Composable
+private fun FriendsSection(tick: Int, onChanged: () -> Unit, onError: (String?) -> Unit, onCode: (Family.Invite) -> Unit) {
+    val context = LocalContext.current
+    val family = remember { Family.get(context) }
+    val scope = rememberCoroutineScope()
+    var removing by remember { mutableStateOf<Family.FriendInfo?>(null) }
+    val friends by produceState(emptyList<Family.FriendInfo>(), tick) {
+        value = runCatching { withContext(Dispatchers.IO) { family.friends() } }.getOrDefault(emptyList())
+    }
+    Text("Friends", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(18.dp, 14.dp, 18.dp, 6.dp))
+    if (friends.isEmpty()) Text("No friends yet. Friends see only what you share with them (Share > Friends), never the family's " +
+        "photos. Invite one with the button below.", fontSize = 12.sp, color = Palette.muted, modifier = Modifier.padding(horizontal = 18.dp))
+    friends.forEach { f ->
+        Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(40.dp).clip(CircleShape).background(Palette.green), contentAlignment = Alignment.Center) {
+                Text(f.name.take(1).uppercase(), color = Palette.ground, fontWeight = FontWeight.Bold)
+            }
+            Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                Text(f.name, fontWeight = FontWeight.SemiBold)
+                Text(listOfNotNull("Friend", f.invitedBy.takeIf { it.isNotBlank() }?.let { "invited by $it" },
+                    if (f.phones == 1) "1 phone" else "${f.phones} phones").joinToString(" · "), fontSize = 12.sp, color = Palette.muted)
+            }
+            if (f.canRemove) {
+                TextButton(onClick = {
+                    scope.launch {
+                        runCatching { withContext(Dispatchers.IO) { family.friendSignInCode(f.id) } }
+                            .onSuccess(onCode).onFailure { onError(it.message) }
+                    }
+                }) { Text("New phone") }
+                TextButton(onClick = { removing = f }) { Text("Remove", color = MaterialThemeError) }
+            }
+        }
+    }
+    removing?.let { f ->
+        AlertDialog(
+            onDismissRequest = { removing = null },
+            title = { Text("Remove ${f.name}?") },
+            text = { Text("Their phones are signed out now and they can't see anything shared with friends any more. " +
+                "Their likes and comments are deleted. Your photos are not affected.") },
+            confirmButton = { TextButton(onClick = {
+                removing = null
+                scope.launch {
+                    runCatching { withContext(Dispatchers.IO) { family.removeFriend(f.id) } }.onFailure { onError(it.message) }
+                    onChanged()
+                }
+            }) { Text("Remove", color = MaterialThemeError) } },
+            dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } },
+        )
+    }
+}
 
 /** Admin: the TVs that show the family photos (linked by the server when it installs the app). */
 @Composable

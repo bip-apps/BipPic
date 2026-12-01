@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.OfflineBolt
 import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.VerifiedUser
@@ -127,6 +128,8 @@ fun AppSettings(activity: MainActivity, onBack: () -> Unit, freeUp: (List<app.bi
     var explainDelete by remember { mutableStateOf(false) }
     var showFreeUp by remember { mutableStateOf(false) }
     if (showFreeUp) FreeUpSpaceScreen(activity, onClose = { showFreeUp = false; tick++ }) { approved -> freeUp(approved) }
+    var showOutside by remember { mutableStateOf(false) }
+    if (showOutside) SharedOutsideScreen(onClose = { showOutside = false })
 
     Column(Modifier.fillMaxSize().background(Palette.ground).statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(start = Gold.s2, top = Gold.s2, end = Gold.s4, bottom = Gold.s2),
@@ -192,6 +195,9 @@ fun AppSettings(activity: MainActivity, onBack: () -> Unit, freeUp: (List<app.bi
                     }
                 }, "Scan the code shown on the TV")
             }
+            // Circles (public build): the links made for people outside the family, to see and stop.
+            if (app.bippic.BuildConfig.CIRCLES && !family.isKid)
+                NavRow(Icons.Default.Public, Palette.amber, "Shared outside the family", "Links: views, when they end, Stop") { showOutside = true }
         }
 
         Group("Backup", footer = "$BACKUP_KEEPS Videos over 95 MB wait for the private link (the internet path can't take them).") {

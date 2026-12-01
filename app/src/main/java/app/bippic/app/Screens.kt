@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -100,7 +101,14 @@ fun ResultsScreen(r: Overlay.Results, onOpen: (List<Item>, Int) -> Unit, onBack:
         value = runCatching { withContext(Dispatchers.IO) { r.load() } }.onFailure { error = it.message }.getOrDefault(emptyList())
     }
     Column(Modifier.fillMaxSize()) {
-        PageHeader(r.title, onBack, sub = items?.let { "${it.size} found" })
+        var share by remember { mutableStateOf(false) }
+        var shared by remember { mutableStateOf<String?>(null) }
+        PageHeader(r.title, onBack, sub = shared ?: items?.let { "${it.size} found" }) {
+            // A whole album, "Who can see this?" (public build only: circles).
+            if (r.album && app.bippic.BuildConfig.CIRCLES && !items.isNullOrEmpty())
+                IconButton(onClick = { share = true }) { Icon(Icons.Default.Share, "Share this album") }
+        }
+        if (share) items?.let { WhoCanSeeSheet(it, title = r.title, albumId = r.albumId, onDismiss = { share = false }) { msg -> share = false; shared = msg } }
         val list = items
         when {
             list == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
@@ -336,7 +344,7 @@ fun AlbumGrid(push: (Overlay) -> Unit, shared: Boolean) {
                         val name = a.optString("albumName", "Album")
                         val cover = a.optString("albumThumbnailAssetId").takeIf { it.isNotBlank() && it != "null" }
                         Column(Modifier.weight(1f).combinedClickable(
-                            onClick = { push(Overlay.Results(name) { metadataSearch(immich, JSONObject().put("albumIds", JSONArray().put(id))) }) },
+                            onClick = { push(Overlay.Results(name, album = true, albumId = id) { metadataSearch(immich, JSONObject().put("albumIds", JSONArray().put(id))) }) },
                             onLongClick = { neverOnTv = id to name },
                         )) {
                             ServerImage({ cover?.let { Images.thumbnail(context, it) } },

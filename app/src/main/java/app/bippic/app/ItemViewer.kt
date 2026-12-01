@@ -203,7 +203,8 @@ fun ItemViewer(items: List<Item>, start: Int, onChanged: () -> Unit, onClose: ()
     if (showOnTv) current.assetId?.let { id ->
         ShowOnTvDialog(listOf(id), onDismiss = { showOnTv = false }) { msg -> showOnTv = false; message = msg }
     }
-    if (sendTo) ShareWithSheet(listOf(current), onDismiss = { sendTo = false }) { msg -> sendTo = false; message = msg }
+    // "Who can see this?" (circles) in the public build; the family build keeps "Send to…" as it was.
+    if (sendTo) WhoCanSeeSheet(listOf(current), onDismiss = { sendTo = false }) { msg -> sendTo = false; message = msg }
     if (confirmDelete) AlertDialog(
         onDismissRequest = { confirmDelete = false },
         title = { Text("Move to the trash?") },

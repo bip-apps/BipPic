@@ -17,6 +17,7 @@ android {
         versionCode = rootProject.extra["bipBuild"] as Int
         versionName = rootProject.extra["bipVersion"] as String
         // No built-in server address: the app asks for the user's own server on first launch.
+        buildConfigField("boolean", "CIRCLES", "true")
         buildConfigField("String", "SERVER_URL", "\"\"")
         buildConfigField("String", "PRIVATE_URL", "\"\"")
     }

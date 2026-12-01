@@ -73,7 +73,9 @@ import kotlinx.coroutines.withContext
 sealed interface Overlay {
     data class Viewer(val items: List<Item>, val index: Int) : Overlay
     data class Slideshow(val items: List<Item>, val index: Int) : Overlay
-    data class Results(val title: String, val load: suspend () -> List<Item>) : Overlay
+    /** [album]: an album's photos (it can then be shared whole, "Who can see this?", in the public build). */
+    data class Results(val title: String, val album: Boolean = false, val albumId: String? = null,
+                       val load: suspend () -> List<Item>) : Overlay
     data object Settings : Overlay
     data object Family : Overlay
     data object People : Overlay
@@ -86,25 +88,28 @@ sealed interface Overlay {
 fun AppRoot(activity: MainActivity) {
     val immich = remember { Immich.get(activity) }
     var signedIn by remember { mutableStateOf(immich.signedIn) }
+    // A friend (circles, public build): no family account, only "Shared with you" (FriendHome).
+    var friend by remember { mutableStateOf(app.bippic.BuildConfig.CIRCLES && Family.get(activity).isFriend) }
     // Bumped when a connect link set the server: the sign-in screen starts again with it.
     var connectTick by remember { mutableIntStateOf(0) }
     // First-use tour: a fresh start only (not signed in, no join waiting, not opened by a link).
     var showTour by remember {
         mutableStateOf(FirstRun.decide(activity,
-            alreadySetUp = immich.signedIn || Family.get(activity).pendingJoin,
+            alreadySetUp = immich.signedIn || Family.get(activity).pendingJoin || Family.get(activity).isFriend,
             openedByLink = activity.join.value != null || activity.connect.value != null ||
                 activity.oauthCallback.value != null || activity.connectError.value != null))
     }
     androidx.compose.material3.MaterialTheme(colorScheme = BipColors, typography = BipType) {
         Surface(Modifier.fillMaxSize(), color = Palette.ground) {
             if (showTour) TourScreen { FirstRun.markSeen(activity); showTour = false }
-            else if (!signedIn) androidx.compose.runtime.key(connectTick) { SignInScreen(activity, immich) {
+            else if (friend && !signedIn) FriendHome { friend = false; connectTick++ }
+            else if (!signedIn) androidx.compose.runtime.key(connectTick) { SignInScreen(activity, immich, onFriend = { friend = true }) {
                 // The first sign-in on this phone asks "Back up this phone?" (FirstBackupChoice) before backing up.
                 app.bippic.backup.Status.signedIn(activity); signedIn = true
             } }
             else Main(activity) { signedIn = false }
-            ConnectDialog(activity, immich, signedIn) { connectTick++ }
-            JoinDialog(activity, immich, signedIn) { connectTick++ }
+            ConnectDialog(activity, immich, signedIn || friend) { connectTick++ }
+            JoinDialog(activity, immich, signedIn || friend) { connectTick++ }
         }
     }
 }
@@ -196,8 +201,8 @@ private fun JoinDialog(activity: MainActivity, immich: Immich, signedIn: Boolean
                     signedIn -> Text("This phone is signed in to another circle. To join this one, sign out first " +
                         "(Settings), then open the invite again.")
                     else -> {
-                        Text("A kid's sign-in code signs this phone in at once (no email, no password). Any other invite: " +
-                            "you'll give your name and email, then the circle's admin approves you.")
+                        Text("A kid's sign-in code or a friend invite signs this phone in at once (no email, no password). " +
+                            "Any other invite: you'll give your name and email, then the circle's admin approves you.")
                         j.fingerprint?.let { fp ->
                             Text("Home (pinned certificate): BipPic will trust only this server's own certificate, fingerprint " +
                                 "${fp.take(16)}…${fp.takeLast(8)}. Only join a circle you know.", fontSize = 12.sp, color = Palette.muted)
@@ -240,7 +245,7 @@ private fun TypeACode(busy: Boolean, onJoin: (JoinLink.Join) -> Unit, onError: (
 }
 
 @Composable
-private fun SignInScreen(activity: MainActivity, immich: Immich, onDone: () -> Unit) {
+private fun SignInScreen(activity: MainActivity, immich: Immich, onFriend: () -> Unit = {}, onDone: () -> Unit) {
     val family = remember { Family.get(activity) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -323,12 +328,18 @@ private fun SignInScreen(activity: MainActivity, immich: Immich, onDone: () -> U
     // An invite the person just said OK to (JoinDialog): a kid's sign-in code asks only "Sign in as Sam?";
     // any other invite goes to the profile form (also when the server is older and can't say which it is).
     var kidJoin by remember { mutableStateOf<Pair<JoinLink.Join, String>?>(null) }
+    // A friend invite (circles, public build): "Join as a friend?", no email, no password, no family account.
+    var friendJoin by remember { mutableStateOf<Pair<JoinLink.Join, String>?>(null) }
     val confirmed = activity.joinConfirmed.value
     LaunchedEffect(confirmed) {
         if (confirmed != null) {
             activity.joinConfirmed.value = null; waiting = false
             val about = withContext(Dispatchers.IO) { runCatching { family.inviteAbout(confirmed) }.getOrNull() }
-            if (about?.first == true) kidJoin = confirmed to about.second else join = confirmed
+            when {
+                about?.kid == true -> kidJoin = confirmed to about.name
+                about?.friend == true && app.bippic.BuildConfig.CIRCLES -> friendJoin = confirmed to about.name
+                else -> join = confirmed
+            }
         }
     }
 
@@ -360,7 +371,21 @@ private fun SignInScreen(activity: MainActivity, immich: Immich, onDone: () -> U
                     if (status == "signed_in") onDone() else { waiting = true }
                 }
             }, onCancel = { kidJoin = null })
+            friendJoin != null -> FriendSignIn(friendJoin!!.second, busy, onJoin = {
+                val j = friendJoin!!.first
+                run {
+                    val status = withContext(Dispatchers.IO) { family.redeemFriend(j) }
+                    friendJoin = null
+                    if (status == "signed_in") onFriend() else { waiting = true }
+                }
+            }, onCancel = { friendJoin = null })
             waiting -> JoinWaiting(activity, family, pinnedHome, busy, onPasskeyReady = { startPasskey() },
+                onFriendApproved = {
+                    run {
+                        withContext(Dispatchers.IO) { family.finishFriendJoin() }
+                        onFriend()
+                    }
+                },
                 onKidApproved = {
                     run {
                         withContext(Dispatchers.IO) { family.finishKidJoin() }
@@ -469,6 +494,16 @@ private fun JoinForm(busy: Boolean, onSend: (String, String) -> Unit, onCancel: 
     TextButton(onClick = onCancel) { Text("Cancel") }
 }
 
+/** A friend invite: one tap and this phone sees what the family shares with friends (no family account at all). */
+@Composable
+private fun FriendSignIn(name: String, busy: Boolean, onJoin: () -> Unit, onCancel: () -> Unit) {
+    Text("Join as a friend?", fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+    Text("This invite is for ${name.ifBlank { "a friend" }}. You'll see only the photos this family shares with friends: " +
+        "no email, no password. They can stop sharing or remove you at any time.", color = Palette.muted)
+    Button(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = onJoin) { Text(if (busy) "Joining…" else "Join") }
+    TextButton(onClick = onCancel) { Text("Cancel") }
+}
+
 /** A kid's sign-in QR code: one tap and this phone is signed in as that kid (no email, no password, no passkey). */
 @Composable
 private fun KidSignIn(name: String, busy: Boolean, onSignIn: () -> Unit, onCancel: () -> Unit) {
@@ -481,7 +516,7 @@ private fun KidSignIn(name: String, busy: Boolean, onSignIn: () -> Unit, onCance
 
 @Composable
 private fun JoinWaiting(activity: MainActivity, family: Family, pinnedHome: Boolean, busy: Boolean, onPasskeyReady: () -> Unit,
-                        onKidApproved: () -> Unit,
+                        onFriendApproved: () -> Unit, onKidApproved: () -> Unit,
                         onChoosePassword: (String) -> Unit, onPassword: () -> Unit, onCancel: () -> Unit) {
     var status by remember { mutableStateOf("pending") }
     var setupUrl by remember { mutableStateOf<String?>(null) }
@@ -507,7 +542,12 @@ private fun JoinWaiting(activity: MainActivity, family: Family, pinnedHome: Bool
         }
         else -> {
             Text("You're in!", fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-            if (family.pendingKid) {
+            if (family.pendingFriend) {
+                // A friend invite, now approved: this phone gets its friend key by itself.
+                LaunchedEffect(Unit) { onFriendApproved() }
+                Text("Opening what's shared with you…", color = Palette.muted)
+                OutlinedButton(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = onFriendApproved) { Text("Try again") }
+            } else if (family.pendingKid) {
                 // A kid's sign-in code, now approved: this phone signs in by itself (no email, no password).
                 LaunchedEffect(Unit) { onKidApproved() }
                 Text("Signing this phone in…", color = Palette.muted)

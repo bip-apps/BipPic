@@ -142,7 +142,8 @@ fun SelectionBar(selected: List<Item>, onClear: () -> Unit, onChanged: () -> Uni
         // Four buttons that always fit, and "More" with every other action, labelled (owner, 2026-11-30:
         // actions hidden off the edge of a scrolling row looked like there was no button at all).
         Row(Modifier.fillMaxWidth().padding(horizontal = Gold.s2), horizontalArrangement = Arrangement.SpaceEvenly) {
-            if (remoteIds.isNotEmpty()) DockAction(Icons.AutoMirrored.Filled.Send, "Send", Palette.blue) { sendTo = true }
+            if (remoteIds.isNotEmpty()) DockAction(Icons.AutoMirrored.Filled.Send, if (app.bippic.BuildConfig.CIRCLES) "Share" else "Send",
+                Palette.blue) { sendTo = true }
             else if (!kid) DockAction(Icons.Default.Share, "Share") { message = "Preparing…"; scope.launch { message = share(context, selected) } }
             if (remoteIds.isNotEmpty()) DockAction(Icons.Default.Tv, "On TV") { showOnTv = true }
             if (remoteIds.isNotEmpty()) DockAction(Icons.Default.Favorite, "Favourite", androidx.compose.ui.graphics.Color(0xFFFF8FA3)) {
@@ -219,7 +220,8 @@ fun SelectionBar(selected: List<Item>, onClear: () -> Unit, onChanged: () -> Uni
     )
 
     if (showOnTv) ShowOnTvDialog(remoteIds, onDismiss = { showOnTv = false }) { msg -> showOnTv = false; message = msg }
-    if (sendTo) ShareWithSheet(selected, onDismiss = { sendTo = false }) { msg -> sendTo = false; message = msg; onClear() }
+    // "Who can see this?" (circles) in the public build; the family build keeps "Send to…" as it was.
+    if (sendTo) WhoCanSeeSheet(selected, onDismiss = { sendTo = false }) { msg -> sendTo = false; message = msg; onClear() }
     if (pickAlbum) AlbumPicker(onDismiss = { pickAlbum = false }) { albumId, name ->
         pickAlbum = false
         act("Added to “$name”") {

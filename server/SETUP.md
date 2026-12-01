@@ -164,7 +164,7 @@ Check: sign out of Immich and sign in again with **"Sign in with passkey"**.
 
    | Hostname | Path | Service |
    |---|---|---|
-   | `photos.example.org` | `^/(join|family)(/.*)?$` | `http://bippic:8790` |
+   | `photos.example.org` | `^/(join|family|circles|friends|s)(/.*)?$` | `http://bippic:8790` |
 
 Check: `https://photos.example.org/family/get` shows the BipPic download page.
 
@@ -182,6 +182,21 @@ Check: `https://photos.example.org/family/get` shows the BipPic download page.
    shows a QR code: on your phone, BipPic → **Settings → Link a TV**, and scan it.
 
 That's it. Photos back up from the phones automatically, and the TV shows your family's memories.
+
+**Sharing outside the family.** Select photos (or open an album) → **Share** → **Others**: choose how long the link
+works (1, 7 or 30 days), and maybe a PIN or how many times it can be opened. Your server makes copies for it:
+smaller, with no location, no camera details and no names of people; the originals never leave. Anyone with the
+link sees those copies, view only, until it ends. **Settings → Shared outside the family** lists your links (how
+often opened, when they end) with **Stop** and **Stop all**. Kids can't make links. It needs your own domain
+(this guide's Cloudflare address): a "Home Wi-Fi only" or Tailscale-only server can't make links, and the app says
+so. To turn it off: `BIPPIC_CIRCLES=0` in `.env`, then `docker compose up -d`.
+
+**Friends.** **Family → Invite → Friend** gives a QR code; on their phone, BipPic → **Join with an invite**, and they
+see **Shared with you**: only what you share with friends (**Share → Friends**, on photos or a whole album), as large
+copies with the date and the town, no exact place, no camera details, no names of people. No email, no password, and
+no access to your family's photos. **Family → Members → Friends** lists them, with **Remove**. Friends need to reach
+your server too, so this also works best with your own domain. Keep `BIPPIC_ADMIN_TOKEN` as it is: the copies shared
+with friends are sealed with a key made from it (changing it means sharing them again).
 
 ---
 
@@ -224,4 +239,6 @@ Your photos are only as safe as your backups. Back up, ideally every night and t
 
 - Photos stay on your computer. Cloudflare only carries the encrypted connection; it doesn't store your photos.
 - Nothing is opened on your router. BipPic itself listens only on the machine (`127.0.0.1`).
+- Links you share outside the family show only cleaned copies, kept encrypted on your server and deleted when the
+  link ends. BipPic keeps no details about who opened a link (no IP address, no browser): only when.
 - No ads, trackers or analytics. Nobody else (not even the person who shared this) can reach your server.

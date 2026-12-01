@@ -26,6 +26,9 @@ from .db import Database, now
 from .family import FamilyConfig, family_router, tls_fingerprint
 from .bipplay_invite import BipPlay, bipplay_router
 from .public_get import public_get_router
+from .circles import circles_enabled
+from .share_gateway import share_router
+from .friends import friends_router
 from .maps import MapMaker
 
 VERSION = (Path(__file__).parent / "VERSION").read_text().strip()
@@ -156,6 +159,17 @@ def create_app(data_dir: Path, admin_token: str, family: Optional[FamilyConfig] 
         fam = family_router(db, family)
         app.include_router(fam)
         app.state.tv = fam.tv_service
+        if family.circles:
+            # Circles (public apps): links for people outside the family, /circles and /s/<token>.
+            shares = share_router(db, family, fam.member_dep, data_dir / "shares", background=family.circles_background)
+            app.include_router(shares)
+            app.state.shares = shares
+            # Friends (circles step 2): a gateway for people invited as Friends (/friends/..., /family/friends).
+            # Their copies are sealed with a key derived from the admin token (never in the data folder).
+            friends = friends_router(db, family, fam.member_dep, data_dir / "friends", admin_token,
+                                     background=family.circles_background)
+            app.include_router(friends)
+            app.state.friends = friends
 
     def object_path(oid: str) -> Path:
         return objects_dir / oid[:2] / oid
@@ -650,6 +664,8 @@ def build_app() -> FastAPI:
             maps=MapMaker(Path(env.get("BIPPIC_DATA", "/data")) / "maptiles"),
             # "Home Wi-Fi only" server: the certificate fingerprint put in the invites' app links.
             tls_fingerprint=tls_fingerprint(env.get("BIPPIC_TLS_FINGERPRINT")),
+            # Circles: on in the public apps' servers, off in the household's own (BIPPIC_CIRCLES, see circles.py).
+            circles=circles_enabled(env),
         )
     # BipPlay family invites (optional): its private server's internal address + a shared token.
     bipplay = (env.get("BIPPIC_BIPPLAY_URL", "http://bipplay-server:8787"), env["BIPPIC_BIPPLAY_INVITE_TOKEN"])         if env.get("BIPPIC_BIPPLAY_INVITE_TOKEN") else None
