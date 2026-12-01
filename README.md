@@ -10,6 +10,11 @@ No cloud account, no ads, no tracking. Your photos stay on your server.
 > BipPic is an independent project. It works with Immich and Pocket ID but is not made by or
 > affiliated with their teams.
 
+> **Free, open source, no warranty.** BipPic is free forever: no ads, no tracking, no payments, no
+> account with us. It is provided "as is", without warranty; you run it, and your own server, at your
+> own risk, and you keep your own backups.
+> [Legal notice](LEGAL.md) · [Privacy](PRIVACY.md) · [Security](SECURITY.md) · [License (AGPL-3.0-or-later)](LICENSE)
+
 ## Features
 
 **Phone app** (Android 10+)
@@ -90,7 +95,8 @@ What the apps and the server connect to, in plain words: [PRIVACY.md](PRIVACY.md
 
 ## Contributing
 
-Issues and pull requests are welcome. The apps and the server share one version, in `VERSION`.
+Issues and pull requests are welcome ([GitHub Issues](https://github.com/bip-apps/BipPic/issues)).
+Security problems: please report them privately, see [SECURITY.md](SECURITY.md). The apps and the server share one version, in `VERSION`.
 Describe every user-visible change under `## [Unreleased]` in `CHANGELOG.md`.
 
 ## License
@@ -102,4 +108,5 @@ source code under the same license.
 
 Bip the robot (model and animations) is licensed under CC BY 4.0. Third-party libraries, fonts,
 map data and the services BipPic works with are listed in
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). What the project promises and doesn't (no warranty,
+trademarks, your responsibility, kids features, copyright concerns): [LEGAL.md](LEGAL.md).
