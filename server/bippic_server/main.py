@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field
 
 from .db import Database, now
 from .family import FamilyConfig, family_router, tls_fingerprint
+from .bipplay_invite import BipPlay, bipplay_router
 from .public_get import public_get_router
 from .maps import MapMaker
 
@@ -122,7 +123,10 @@ class CompleteUpload(BaseModel):
 
 # ---------- app ----------
 
-def create_app(data_dir: Path, admin_token: str, family: Optional[FamilyConfig] = None) -> FastAPI:
+def create_app(data_dir: Path, admin_token: str, family: Optional[FamilyConfig] = None,
+               bipplay: Optional[tuple[str, str] | BipPlay] = None) -> FastAPI:
+    """[bipplay]: (BipPlay server's internal address, its invite-page token), or the link itself (tests),
+    for /join/bipplay/… and circle invites."""
     if len(admin_token) < 32:
         raise RuntimeError("BIPPIC_ADMIN_TOKEN must be at least 32 characters")
     admin_hash = sha256(admin_token)
@@ -139,6 +143,13 @@ def create_app(data_dir: Path, admin_token: str, family: Optional[FamilyConfig] 
 
     app = FastAPI(title="BipPic", version=VERSION, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.db = db
+    if bipplay is not None:
+        videos = bipplay if isinstance(bipplay, BipPlay) else BipPlay(*bipplay)
+        if len(videos.token) < 32:
+            raise RuntimeError("BIPPIC_BIPPLAY_INVITE_TOKEN must be at least 32 characters")
+        app.include_router(bipplay_router(videos))
+        if family is not None:
+            family.videos = videos          # "Photos and videos" invites (one QR code for both apps)
     # The "for friends" download page (clean builds only, from <data>/app/public).
     app.include_router(public_get_router(data_dir / "app" / "public"))
     if family is not None:
@@ -640,4 +651,6 @@ def build_app() -> FastAPI:
             # "Home Wi-Fi only" server: the certificate fingerprint put in the invites' app links.
             tls_fingerprint=tls_fingerprint(env.get("BIPPIC_TLS_FINGERPRINT")),
         )
-    return create_app(Path(env.get("BIPPIC_DATA", "/data")), env.get("BIPPIC_ADMIN_TOKEN", ""), family)
+    # BipPlay family invites (optional): its private server's internal address + a shared token.
+    bipplay = (env.get("BIPPIC_BIPPLAY_URL", "http://bipplay-server:8787"), env["BIPPIC_BIPPLAY_INVITE_TOKEN"])         if env.get("BIPPIC_BIPPLAY_INVITE_TOKEN") else None
+    return create_app(Path(env.get("BIPPIC_DATA", "/data")), env.get("BIPPIC_ADMIN_TOKEN", ""), family, bipplay)

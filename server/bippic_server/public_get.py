@@ -1,7 +1,7 @@
 """The "for friends" download page: /family/get (owner, 2026-11-30).
 
 Two ways to share the family apps:
-- **Household**: an invite (BipPic /join/<code>): the person joins this
+- **Household**: an invite (BipPic /join/<code>, BipPlay /join/bipplay/<code>): the person joins this
   home server.
 - **Others** (this page): the public open-source apps, BipPlay and BipPic (github.com/bip-apps), with no
   link to this home, and bip-home, the one-command installer for their own server. Nothing here reaches the

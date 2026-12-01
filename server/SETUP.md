@@ -180,6 +180,19 @@ That's it. Photos back up from the phones automatically, and the TV shows your f
 
 ---
 
+## Optional: BipPlay (videos) on the same machine
+
+With BipPlay's server on this machine too, one invite can cover photos and videos (**Photos and videos** in
+Invite to our family; one QR code, the BipPic invite page, offers both apps).
+1. Put both containers on one Docker network (e.g. BipPic's `immich` network): in BipPlay's
+   `docker-compose.yml`, add that network to its service and declare it `external: true`. Publish nothing new.
+2. A shared token: `openssl rand -hex 32`. In `~/bippic-server/.env`: `BIPPIC_BIPPLAY_INVITE_TOKEN=<token>` and
+   `BIPPIC_BIPPLAY_URL=http://<BipPlay's container name>:8787`. In BipPlay's `.env`:
+   `BIPPLAY_INVITE_PAGE_TOKEN=<the same token>`, `BIPPLAY_INVITE_PAGE_URL=<your BipPic address, https://…>` and
+   `BIPPLAY_PUBLIC_URL=<BipPlay's address as phones reach it, https://…>`.
+3. Restart both (`docker compose up -d`). BipPic only ever talks to BipPlay over that private network; BipPlay
+   refuses its invite calls when they come through any proxy.
+
 ## Updating
 
 Immich: `cd ~/immich && docker compose pull && docker compose up -d` (read Immich's release notes first).

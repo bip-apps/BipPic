@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.AutoDelete
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.CleaningServices
@@ -90,7 +91,7 @@ import kotlinx.coroutines.withContext
 
 @Composable
 fun AppSettings(activity: MainActivity, onBack: () -> Unit, freeUp: (List<app.bippic.library.LibraryDb.Local>) -> Unit, onSignedOut: () -> Unit,
-                onFamily: () -> Unit = {}) {
+                onFamily: () -> Unit = {}, onTour: () -> Unit = {}) {
     val immich = remember { Immich.get(activity) }
     val progress by Status.progress.collectAsState()
     var backup by remember { mutableStateOf(Status.settings(activity)) }
@@ -280,6 +281,11 @@ fun AppSettings(activity: MainActivity, onBack: () -> Unit, freeUp: (List<app.bi
             if (pin != null) NavRow(Icons.Default.Lock, Palette.muted, "Connection: Home (pinned certificate)",
                 "Only this server's own certificate is trusted (${pin.take(16)}…). Tap to forget it") { confirmForgetPin = true }
             NavRow(Icons.AutoMirrored.Filled.Logout, Color(0xFFFF8A80), "Sign out of this phone", null, danger = true) { confirmSignOut = true }
+        }
+
+        Group("Help") {
+            NavRow(Icons.AutoMirrored.Filled.HelpOutline, Palette.blue, "Show the tour again", "Three short pages on how BipPic works",
+                onClick = onTour)
         }
 
         Text("BipPic ${BuildConfigInfo.versionName(activity)}  ·  your photos live on your family server",

@@ -19,13 +19,16 @@ from typing import Optional
 
 import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 
+from .bipplay_invite import STYLE, BipPlay, Unreachable, videos_step
+from .bipplay_invite import app_link as videos_app_link
 from .db import Database, now
 from .tvfeed import link_tv_device, tv_router
 
 ROLES = ("admin", "adult", "kid")
+UNREACHABLE = "BipPlay's home server can't be reached right now. Try again later."
 INVITE_HOURS = 48
 SETUP_LINK_SECONDS = 15 * 60
 
@@ -45,12 +48,18 @@ class FamilyConfig:
     # "Home Wi-Fi only" servers (self-signed certificate): its SHA-256 fingerprint, 64 lowercase hex.
     # The app link of an invite then carries it so the phone pins exactly that certificate.
     tls_fingerprint: Optional[str] = None
+    # The private link to BipPlay's server (bipplay_invite.py), for circle invites; None = photos only.
+    videos: Optional[BipPlay] = None
     client: httpx.Client = field(default_factory=lambda: httpx.Client(timeout=20))
 
 
 class InviteIn(BaseModel):
     name: str = Field(min_length=1, max_length=40)
     role: str = Field(pattern="^(adult|kid)$")
+    # "Photos and videos": also invites them to BipPlay in the same QR code (admin only).
+    videos: bool = False
+    # A kid's age, for BipPlay's kids mode (the safe channels for that age); not kept here.
+    age: Optional[int] = Field(default=None, ge=3, le=17)
 
 
 class JoinIn(BaseModel):
@@ -228,15 +237,76 @@ def family_router(db: Database, cfg: FamilyConfig) -> APIRouter:
     def create_invite(body: InviteIn, m: dict = Depends(member)):
         if m["role"] == "kid":
             raise HTTPException(403, "kids can't invite")
+        if body.videos and m["role"] != "admin":
+            raise HTTPException(403, "only the family admin can invite to videos too")
+        if body.videos and cfg.videos is None:
+            raise HTTPException(409, "BipPlay isn't linked to this server: invite to photos only")
         code = secrets.token_urlsafe(18)
         approved = 1 if m["role"] == "admin" else 0
         expires = now() + INVITE_HOURS * 3600
+        videos, problem = None, None
+        if body.videos:
+            # The video half first, with the code worked out from this one (nothing secret stored here).
+            # BipPlay down: the invite is still made, for photos only, and the app says why.
+            try:
+                videos = cfg.videos.create(cfg.videos.videos_code(code), body.name.strip(), body.role,
+                                           body.age, m["name"] or "Your family")
+            except Unreachable as e:
+                problem = f"Photos only: {e or 'BipPlay is not reachable right now'}. Try again later for videos."
         with db.tx() as c:
-            c.execute("INSERT INTO invites (code_hash, inviter_id, name, role, approved, expires_at, used, created_at) "
-                      "VALUES (?,?,?,?,?,?,0,?)", (_h(code), m["immich_id"], body.name.strip(), body.role, approved, expires, now()))
-        return {"url": f"{cfg.public_url}/join/{code}", "app_link": app_link(cfg.public_url, code, cfg.tls_fingerprint),
-                "qr_link": qr_link(cfg.public_url, code, cfg.tls_fingerprint),
-                "approved": bool(approved), "expires_at": expires}
+            c.execute("INSERT INTO invites (code_hash, inviter_id, name, role, approved, expires_at, used, created_at, videos) "
+                      "VALUES (?,?,?,?,?,?,0,?,?)", (_h(code), m["immich_id"], body.name.strip(), body.role, approved, expires,
+                                                     now(), 1 if videos else 0))
+        out = {"url": f"{cfg.public_url}/join/{code}", "app_link": app_link(cfg.public_url, code, cfg.tls_fingerprint),
+               "qr_link": qr_link(cfg.public_url, code, cfg.tls_fingerprint),
+               "approved": bool(approved), "expires_at": expires, "videos": videos is not None}
+        if videos is not None:
+            out["videos_link"] = videos.get("app_link")      # BipPlay's own link (only for the admin's phone)
+        if problem:
+            out["videos_problem"] = problem
+        return out
+
+    def adopt(code: str):
+        """A circle invite made in BipPlay ("Also invite to photos"): the first time its photo code is
+        seen, BipPlay's server confirms its video half (worked-out code, marked "photos") and the photo
+        half is made here, waiting for the admin's approval (never approved in advance: a BipPlay parent
+        is not the photo admin). Its 2 days start now, never past the BipPlay invite. None = not one."""
+        if cfg.videos is None or not code or len(code) > 64:
+            return None
+        try:
+            i = cfg.videos.info(cfg.videos.videos_code(code))
+        except Unreachable:
+            return None
+        if not i or not i.get("photos"):
+            return None
+        name = str(i.get("name") or "").strip()[:40] or "Someone"
+        role = "kid" if i.get("kind") == "kid" else "adult"
+        expires = min(now() + INVITE_HOURS * 3600, int(i.get("expiresAt") or 0))
+        with db.tx() as c:
+            c.execute("INSERT OR IGNORE INTO invites (code_hash, inviter_id, name, role, approved, expires_at, used, created_at, "
+                      "videos) VALUES (?,?,?,?,0,?,0,?,1)", (_h(code), "bipplay", name, role, expires, now()))
+            return c.execute("SELECT * FROM invites WHERE code_hash = ?", (_h(code),)).fetchone()
+
+    def find_invite(code: str):
+        """The invite row for a code (made here, or adopted from BipPlay), valid or not; None if unknown."""
+        if not code or len(code) > 64:
+            return None
+        with db.tx() as c:
+            inv = c.execute("SELECT * FROM invites WHERE code_hash = ?", (_h(code),)).fetchone()
+        return inv if inv is not None else adopt(code)
+
+    def photos_valid(inv) -> bool:
+        return inv is not None and not inv["used"] and inv["expires_at"] >= now()
+
+    def videos_info(inv, code: str) -> tuple[Optional[dict], Optional[str]]:
+        """A circle invite's video half: (BipPlay's answer, None) while valid, else (None, why)."""
+        if inv is None or not inv["videos"] or cfg.videos is None:
+            return None, None
+        try:
+            i = cfg.videos.info(cfg.videos.videos_code(code))
+        except Unreachable:
+            return None, UNREACHABLE
+        return (i, None) if i else (None, "The video part of this invite is used or expired. Ask for a new one.")
 
     def live_invite(c, code: str):
         inv = c.execute("SELECT * FROM invites WHERE code_hash = ?", (_h(code),)).fetchone()
@@ -248,6 +318,9 @@ def family_router(db: Database, cfg: FamilyConfig) -> APIRouter:
 
     @r.get("/join/{code}", response_class=HTMLResponse)
     def join_page(code: str):
+        inv = find_invite(code)
+        if inv is not None and inv["videos"]:
+            return circle_page(code, inv)
         with db.tx() as c:
             inv = live_invite(c, code)
             inviter = c.execute("SELECT name FROM members WHERE immich_id = ?", (inv["inviter_id"],)).fetchone()
@@ -269,6 +342,56 @@ a.o{{background:none;color:#8AB4FF;border:1px solid #8AB4FF;margin-top:-8px}}ol{
 <li>Create your profile and your passkey (your fingerprint or face, no password).</li></ol>
 <p>This link works once and expires in 2 days.</p></main></body></html>"""
 
+    def circle_page(code: str, inv) -> HTMLResponse:
+        """Photos and videos in one invite: step 1 BipPic, step 2 BipPlay, each shown while it is
+        still valid (they are used and expire on their own). Nothing at all when neither is."""
+        photos = photos_valid(inv)
+        vinfo, problem = videos_info(inv, code)
+        if not photos and vinfo is None:
+            if problem == UNREACHABLE:
+                raise HTTPException(503, problem)
+            raise HTTPException(404, "This invite is not valid any more. Ask for a new one.")
+        inviter = db.r.execute("SELECT name FROM members WHERE immich_id = ?", (inv["inviter_id"],)).fetchone()
+        who = html.escape(inviter["name"] if inviter else (vinfo or {}).get("by") or "Your family")
+        name = html.escape(inv["name"])
+        if photos:
+            open_app = html.escape(app_link(cfg.public_url, code, cfg.tls_fingerprint))
+            step1 = f"""<h2>1 · Photos: BipPic</h2><p>The family photos, kept on the family's own server.</p>
+<a class="b p" href="/join/{html.escape(code)}/BipPic.apk">Download BipPic</a>
+<a class="b o" href="{open_app}">Already have BipPic? Open it</a>
+<ol><li>Open the downloaded file and allow installing it (Android asks once).</li>
+<li>Open BipPic, tap <b>Join with an invite</b> and scan the same QR code again.</li>
+<li>Create your profile and your passkey (your fingerprint or face, no password).</li></ol>"""
+        else:
+            step1 = """<h2>1 · Photos: BipPic</h2><p>This part of the invite is already used or expired. Joined already?
+Sign in to BipPic. Otherwise ask for a new invite.</p>"""
+        if vinfo is not None:
+            step2 = videos_step(cfg.videos.videos_code(code), vinfo, 2, inv["name"])
+        else:
+            step2 = f"<h2>2 · Videos: BipPlay</h2><p>{html.escape(problem or '')}</p>"
+        return HTMLResponse(f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Join the family</title>
+<meta name="referrer" content="no-referrer"><meta name="robots" content="noindex">{STYLE}</head>
+<body><main><h1>Hi {name}</h1><p>{who} invites you to the family's photos and videos, two apps on the family's own server.</p>
+{step1}
+{step2}
+<p>Each part works once, for one phone. Photos: 2 days; videos: 7 days.</p></main></body></html>""",
+                            headers={"Cache-Control": "no-store"})
+
+    @r.get("/join/{code}/videos")
+    def join_videos(code: str, request: Request):
+        """BipPlay's scanner, given this page's QR code: the BipPlay link of a circle invite (only while
+        its video half is valid; 404 for anything else, so a guess learns nothing)."""
+        limit("videos:" + (request.client.host if request.client else "?"))
+        inv = find_invite(code)
+        vinfo, problem = videos_info(inv, code)
+        if vinfo is None:
+            if problem == UNREACHABLE:
+                raise HTTPException(503, problem)
+            raise HTTPException(404, "This invite has no video part, or it is used or expired.")
+        return JSONResponse({"app_link": videos_app_link(cfg.videos.videos_code(code), vinfo)},
+                            headers={"Cache-Control": "no-store"})
+
     @r.get("/join/{code}/BipPic.apk")
     def join_apk(code: str):
         with db.tx() as c:
@@ -282,6 +405,7 @@ a.o{{background:none;color:#8AB4FF;border:1px solid #8AB4FF;margin-top:-8px}}ol{
         limit(request.client.host if request.client else "?")
         email = body.email.strip().lower()
         secret = secrets.token_urlsafe(24)
+        circle = find_invite(code)            # also makes the photo half of a circle invite made in BipPlay
         with db.tx() as c:
             inv = live_invite(c, code)
             if c.execute("SELECT 1 FROM members WHERE email = ?", (email,)).fetchone():
@@ -297,7 +421,12 @@ a.o{{background:none;color:#8AB4FF;border:1px solid #8AB4FF;margin-top:-8px}}ol{
             approved = bool(inv["approved"]) and immich_user_by_email(email) is None
             if approved:
                 provision(c, req)
-        return {"request_id": rid, "secret": secret, "status": "approved" if approved else "pending"}
+        out = {"request_id": rid, "secret": secret, "status": "approved" if approved else "pending"}
+        vinfo, _ = videos_info(circle, code)
+        if vinfo is not None:
+            # A circle invite: the app offers "Also join videos in BipPlay" with this link.
+            out["videos_link"] = videos_app_link(cfg.videos.videos_code(code), vinfo)
+        return out
 
     @r.get("/join/requests/{rid}")
     def join_status(rid: int, secret: str):
@@ -419,7 +548,8 @@ a.o{{background:none;color:#8AB4FF;border:1px solid #8AB4FF;margin-top:-8px}}ol{
 
     @r.get("/family/me")
     def me(m: dict = Depends(member)):
-        return public_member(m)
+        # can_invite_videos: the admin's invite can offer "Photos and videos" (BipPlay is linked).
+        return public_member(m) | {"can_invite_videos": m["role"] == "admin" and cfg.videos is not None}
 
     @r.get("/family/members")
     def members(m: dict = Depends(member)):

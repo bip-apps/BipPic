@@ -161,14 +161,14 @@ fun InviteFlow(open: Boolean, onClose: () -> Unit, onError: (String?) -> Unit) {
     val family = remember { Family.get(context) }
     val scope = rememberCoroutineScope()
     var invite by remember { mutableStateOf<Family.Invite?>(null) }
-    if (open) InviteDialog(onDismiss = onClose) { name, role ->
+    if (open) InviteDialog(canVideos = family.canInviteVideos, onDismiss = onClose) { name, role, videos, age ->
         onClose()
         scope.launch {
-            runCatching { withContext(Dispatchers.IO) { family.invite(name, role) } }
-                .onSuccess { invite = it }.onFailure { onError(it.message) }
+            runCatching { withContext(Dispatchers.IO) { family.invite(name, role, videos, age) } }
+                .onSuccess { invite = it; onError(it.videosProblem) }.onFailure { onError(it.message) }
         }
     }
-    invite?.let { (_, qrLink, _, approved) ->
+    invite?.let { (_, qrLink, _, approved, videos) ->
         // One code for everyone: the invite page (their camera opens the download, or "Already have
         // BipPic? Open it"); BipPic's own "Join with an invite" scan reads it directly too.
         val qr = remember(qrLink) { BarcodeEncoder().encodeBitmap(qrLink, BarcodeFormat.QR_CODE, 900, 900) }
@@ -178,16 +178,21 @@ fun InviteFlow(open: Boolean, onClose: () -> Unit, onError: (String?) -> Unit) {
             text = {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     QrImage(qr)
-                    Text("With their camera: a page to download BipPic, or to open it if they have it. In BipPic: " +
-                        "\"Join with an invite\" reads this code too. " +
-                        "Works once, for 2 days." + if (!approved) " You'll be asked to approve them." else "", fontSize = 13.sp)
+                    val approveNote = if (!approved) " You'll be asked to approve them." else ""
+                    Text(
+                        if (videos) "Photos and videos in one code. With their camera: a page with BipPic (photos) and " +
+                            "BipPlay (videos), to download or open each. In BipPic or BipPlay, scanning this code works too. " +
+                            "Photos: once, for 2 days; videos: once, for 7 days.$approveNote"
+                        else "With their camera: a page to download BipPic, or to open it if they have it. In BipPic: " +
+                            "\"Join with an invite\" reads this code too. Works once, for 2 days.$approveNote", fontSize = 13.sp)
                 }
             },
             confirmButton = { TextButton(onClick = { invite = null }) { Text("Done") } },
             dismissButton = {
                 TextButton(onClick = {
                     context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
-                        type = "text/plain"; putExtra(Intent.EXTRA_TEXT, "Join our family photos: $qrLink")
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, (if (videos) "Join our family photos and videos: " else "Join our family photos: ") + qrLink)
                     }, "Send the invite"))
                 }) { Text("Send as a link") }
             },
@@ -205,9 +210,12 @@ private fun QrImage(bmp: Bitmap) {
 }
 
 @Composable
-private fun InviteDialog(onDismiss: () -> Unit, onCreate: (String, String) -> Unit) {
+private fun InviteDialog(canVideos: Boolean, onDismiss: () -> Unit, onCreate: (String, String, Boolean, Int?) -> Unit) {
     var name by remember { mutableStateOf("") }
     var role by remember { mutableStateOf("adult") }
+    // "Photos and videos": the same QR code also invites them to BipPlay (only when the server is linked to it).
+    var videos by remember { mutableStateOf(canVideos) }
+    var age by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Invite someone") },
@@ -221,9 +229,27 @@ private fun InviteDialog(onDismiss: () -> Unit, onCreate: (String, String) -> Un
                 }
                 Text(if (role == "kid") "Kids can look and back up, but can't delete or share outside the family."
                     else "Adults can do everything except manage the family.", fontSize = 12.sp, color = Palette.muted)
+                if (canVideos) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(true to "Photos and videos", false to "Photos only").forEach { (v, label) ->
+                            if (v == videos) Button(onClick = {}) { Text(label) } else OutlinedButton(onClick = { videos = v }) { Text(label) }
+                        }
+                    }
+                    if (videos && role == "kid") {
+                        OutlinedTextField(age, { s -> age = s.filter { it.isDigit() }.take(2) }, label = { Text("Their age (for BipPlay's kids mode)") },
+                            singleLine = true, modifier = Modifier.fillMaxWidth())
+                    }
+                    if (videos) Text(if (role == "kid") "BipPlay (videos) opens in kids mode, with the safe channels for their age."
+                        else "BipPlay (videos) gets their own profile.", fontSize = 12.sp, color = Palette.muted)
+                }
             }
         },
-        confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = { onCreate(name, role) }) { Text("Make the QR code") } },
+        confirmButton = {
+            val ageOk = !(videos && role == "kid") || (age.toIntOrNull() ?: 0) in 3..17
+            TextButton(enabled = name.isNotBlank() && ageOk, onClick = {
+                onCreate(name, role, videos && canVideos, age.toIntOrNull()?.takeIf { it in 3..17 })
+            }) { Text("Make the QR code") }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }

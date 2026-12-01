@@ -31,6 +31,8 @@ class Family private constructor(private val context: Context) {
     /** admin | adult | kid, refreshed on each app start. */
     val role: String get() = prefs.getString("role", "adult")!!
     val isAdmin get() = role == "admin"
+    /** The admin's invite can offer "Photos and videos" (the server is linked to BipPlay). */
+    val canInviteVideos: Boolean get() = prefs.getBoolean("can_invite_videos", false)
     val isKid get() = role == "kid"
 
     // ---------- passkey sign-in (Immich OAuth + PKCE) ----------
@@ -84,6 +86,9 @@ class Family private constructor(private val context: Context) {
         val r = JSONObject(http(Request.Builder().url("${join.base}/join/${join.code}").post(body.toString().toRequestBody(JSON)).build()))
         prefs.edit().putString("join_base", join.base).putLong("join_id", r.getLong("request_id"))
             .putString("join_secret", r.getString("secret")).putString("join_email", email.trim()).apply()
+        // A circle invite (photos and videos): BipPlay's own link, for "Also join videos in BipPlay".
+        val videos = r.optString("videos_link").takeIf { it.startsWith("bipplay://invite?") }
+        prefs.edit().putString("videos_link", videos).putString("videos_page", videos?.let { "${join.base}/join/${join.code}" }).apply()
         serverUrl = join.base
         // A build without a built-in server learns it from the invite (BipPic and Immich share it).
         if (!immich.hasAddress) immich.internetUrls = listOf(join.base)
@@ -91,6 +96,12 @@ class Family private constructor(private val context: Context) {
     }
 
     val pendingJoin: Boolean get() = prefs.contains("join_secret")
+
+    /** BipPlay's invite link from a circle invite (null = none, or already opened). */
+    val videosLink: String? get() = prefs.getString("videos_link", null)
+    /** The invite page, to get BipPlay when it isn't installed yet. */
+    val videosPage: String? get() = prefs.getString("videos_page", null)
+    fun videosOpened() { prefs.edit().remove("videos_link").remove("videos_page").apply() }
     val joinEmail: String get() = prefs.getString("join_email", "") ?: ""
 
     /** (status, passkey setup link when approved). */
@@ -134,7 +145,7 @@ class Family private constructor(private val context: Context) {
 
     fun refreshRole(): String {
         val r = JSONObject(api("GET", "/family/me"))
-        prefs.edit().putString("role", r.getString("role")).apply()
+        prefs.edit().putString("role", r.getString("role")).putBoolean("can_invite_videos", r.optBoolean("can_invite_videos")).apply()
         return r.getString("role")
     }
 
@@ -152,11 +163,18 @@ class Family private constructor(private val context: Context) {
     /**
      * [qrLink]: the one QR code for everyone (invite page, plus `#fp=` for a "Home Wi-Fi only" server);
      * [url]: the invite page, to send; [appLink]: opens BipPic directly (bippic://join?...).
+     * [videos]: a circle invite (the same QR code also offers BipPlay); [videosProblem]: asked for
+     * videos, but BipPlay couldn't be reached, so it's for photos only (the server's reason).
      */
-    data class Invite(val url: String, val qrLink: String, val appLink: String, val approved: Boolean)
+    data class Invite(val url: String, val qrLink: String, val appLink: String, val approved: Boolean,
+                      val videos: Boolean = false, val videosProblem: String? = null)
 
-    fun invite(name: String, role: String): Invite {
-        val r = JSONObject(api("POST", "/family/invites", JSONObject().put("name", name.trim()).put("role", role)))
+    /** [videos]: "Photos and videos" (admin, BipPlay linked); [age]: a kid's age, for BipPlay's kids mode. */
+    fun invite(name: String, role: String, videos: Boolean = false, age: Int? = null): Invite {
+        val body = JSONObject().put("name", name.trim()).put("role", role)
+        if (videos) body.put("videos", true)
+        if (videos && role == "kid" && age != null) body.put("age", age)
+        val r = JSONObject(api("POST", "/family/invites", body))
         val url = r.getString("url")
         // An older server has no app_link: built here from the page link (plus this phone's own pin, if any).
         val parsed = JoinLink.parse(url)?.let { it.copy(fingerprint = HomePin.pinForUrl(it.base)) }
@@ -164,7 +182,8 @@ class Family private constructor(private val context: Context) {
             ?: parsed?.let { JoinLink.appLink(it) } ?: url
         val qrLink = r.optString("qr_link").takeIf { it.startsWith("https://") }
             ?: parsed?.let { JoinLink.qrLink(it) } ?: url
-        return Invite(url, qrLink, appLink, r.getBoolean("approved"))
+        return Invite(url, qrLink, appLink, r.getBoolean("approved"), r.optBoolean("videos"),
+            r.optString("videos_problem").takeIf { it.isNotBlank() && it != "null" })
     }
 
     /**

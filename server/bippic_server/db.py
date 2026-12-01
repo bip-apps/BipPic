@@ -98,7 +98,8 @@ CREATE TABLE IF NOT EXISTS invites (
     approved    INTEGER NOT NULL,           -- 1: made by the admin, no approval needed
     expires_at  INTEGER NOT NULL,
     used        INTEGER NOT NULL,
-    created_at  INTEGER NOT NULL
+    created_at  INTEGER NOT NULL,
+    videos      INTEGER NOT NULL DEFAULT 0  -- 1: a circle invite (photos + BipPlay videos, see bipplay_invite.py)
 );
 CREATE TABLE IF NOT EXISTS join_requests (
     id          INTEGER PRIMARY KEY,
@@ -143,6 +144,8 @@ class Database:
         cols = {r[1] for r in self.conn.execute("PRAGMA table_info(join_requests)")}
         if "linked_existing" not in cols:
             self.conn.execute("ALTER TABLE join_requests ADD COLUMN linked_existing INTEGER NOT NULL DEFAULT 0")
+        if "videos" not in {r[1] for r in self.conn.execute("PRAGMA table_info(invites)")}:
+            self.conn.execute("ALTER TABLE invites ADD COLUMN videos INTEGER NOT NULL DEFAULT 0")
         self.lock = threading.RLock()
         self.r = _Reader(self)
 

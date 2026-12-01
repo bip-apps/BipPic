@@ -79,6 +79,7 @@ sealed interface Overlay {
     data object People : Overlay
     data object Map : Overlay
     data object Vault : Overlay
+    data object Tour : Overlay
 }
 
 @Composable
@@ -87,9 +88,17 @@ fun AppRoot(activity: MainActivity) {
     var signedIn by remember { mutableStateOf(immich.signedIn) }
     // Bumped when a connect link set the server: the sign-in screen starts again with it.
     var connectTick by remember { mutableIntStateOf(0) }
+    // First-use tour: a fresh start only (not signed in, no join waiting, not opened by a link).
+    var showTour by remember {
+        mutableStateOf(FirstRun.decide(activity,
+            alreadySetUp = immich.signedIn || Family.get(activity).pendingJoin,
+            openedByLink = activity.join.value != null || activity.connect.value != null ||
+                activity.oauthCallback.value != null || activity.connectError.value != null))
+    }
     androidx.compose.material3.MaterialTheme(colorScheme = BipColors, typography = BipType) {
         Surface(Modifier.fillMaxSize(), color = Palette.ground) {
-            if (!signedIn) androidx.compose.runtime.key(connectTick) { SignInScreen(activity, immich) { signedIn = true } }
+            if (showTour) TourScreen { FirstRun.markSeen(activity); showTour = false }
+            else if (!signedIn) androidx.compose.runtime.key(connectTick) { SignInScreen(activity, immich) { signedIn = true } }
             else Main(activity) { signedIn = false }
             ConnectDialog(activity, immich, signedIn) { connectTick++ }
             JoinDialog(activity, immich, signedIn) { connectTick++ }
@@ -416,6 +425,7 @@ private fun JoinWaiting(activity: MainActivity, family: Family, pinnedHome: Bool
             if (status == "pending") kotlinx.coroutines.delay(5_000) else break
         }
     }
+    AlsoJoinVideos(activity, family)
     when (status) {
         "pending" -> {
             Text("Waiting for approval", fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
@@ -446,6 +456,24 @@ private fun JoinWaiting(activity: MainActivity, family: Family, pinnedHome: Bool
             }
         }
     }
+}
+
+/**
+ * A circle invite (photos and videos in one QR code): BipPlay's own invite link, opened in BipPlay.
+ * Not installed yet: the invite page, which has BipPlay to download (and its own "Open it").
+ */
+@Composable
+private fun AlsoJoinVideos(activity: MainActivity, family: Family) {
+    var link by remember { mutableStateOf(family.videosLink) }
+    val open = link ?: return
+    OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = {
+        val page = family.videosPage
+        val opened = runCatching {
+            activity.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(open)))
+        }.isSuccess
+        if (!opened && page != null) activity.openPage(page)
+        if (opened) { family.videosOpened(); link = null }
+    }) { Text("Also join videos in BipPlay") }
 }
 
 /** "Home Wi-Fi only" circle: the approved person chooses their password (twice, show/hide). */
@@ -560,11 +588,12 @@ private fun Main(activity: MainActivity, onSignedOut: () -> Unit) {
             is Overlay.Slideshow -> Slideshow(top.items, top.index, onClose = pop)
             is Overlay.Results -> ResultsScreen(top, onOpen = { list, i -> push(Overlay.Viewer(list, i)) }, onBack = pop)
             Overlay.Settings -> AppSettings(activity, onBack = pop, freeUp = { approved -> scope.launch { removeApproved(approved) } },
-                onSignedOut = onSignedOut, onFamily = { push(Overlay.Family) })
+                onSignedOut = onSignedOut, onFamily = { push(Overlay.Family) }, onTour = { push(Overlay.Tour) })
             Overlay.Family -> FamilyScreen(onBack = pop)
             Overlay.People -> PeopleScreen(onBack = pop, push = push)
             Overlay.Map -> MapScreen(onBack = pop, push = push)
             Overlay.Vault -> VaultRoot(activity, onClose = pop)
+            Overlay.Tour -> TourScreen(onDone = pop)
         }
         return
     }
