@@ -174,13 +174,22 @@ fun SelectionBar(selected: List<Item>, onClear: () -> Unit, onChanged: () -> Uni
                 act("Hidden from the family TV") { app.bippic.immich.FamilyTv.hide(context, remoteIds, label = "${remoteIds.size} photos") }
             }
             if (!kid) MoreLine(androidx.compose.material.icons.Icons.Default.PhoneAndroid, "Remove from this phone",
-                if (removable.isEmpty()) "Only for photos already on the server" else "${removable.size} safe on the server · they stay in BipPic",
-                if (removable.isEmpty()) Palette.muted else Palette.amber) {
+                if (removable.isEmpty()) "Only for photos already on the server"
+                else "Frees space here only · ${removable.size} stay in BipPic for everyone",
+                if (removable.isEmpty()) Palette.muted else Palette.blue) {
                 more = false
                 if (removable.isNotEmpty()) confirmRemove = true else message = "None of these is both on this phone and safely on the server"
             }
-            if (!kid && remoteIds.isNotEmpty()) MoreLine(Icons.Default.Delete, "Delete from BipPic", "Server trash for 30 days, for everyone",
-                androidx.compose.ui.graphics.Color(0xFFFF6B6B)) { more = false; confirmDelete = true }
+            // Deleting for everyone is set apart, last, in red (owner's test guide, 2026-12-01: right under
+            // "Remove from this phone" the two were easy to mix up).
+            if (!kid && remoteIds.isNotEmpty()) {
+                androidx.compose.material3.HorizontalDivider(Modifier.padding(horizontal = Gold.s4, vertical = Gold.s3),
+                    color = Palette.muted.copy(alpha = 0.3f))
+                Text("FOR EVERYONE IN THE FAMILY", style = MaterialTheme.typography.labelSmall, color = Danger,
+                    modifier = Modifier.padding(horizontal = Gold.s4))
+                MoreLine(Icons.Default.Delete, "Delete from BipPic for everyone", "Server trash for 30 days, then gone for the whole family",
+                    Danger) { more = false; confirmDelete = true }
+            }
         }
     }
     if (confirmRemove) AlertDialog(
@@ -221,7 +230,7 @@ fun SelectionBar(selected: List<Item>, onClear: () -> Unit, onChanged: () -> Uni
     }
     if (confirmDelete) AlertDialog(
         onDismissRequest = { confirmDelete = false },
-        title = { Text("Move ${remoteIds.size} to the trash?") },
+        title = { Text("Delete ${remoteIds.size} for everyone?") },
         text = { Text("They go to your server's trash for 30 days, then they are deleted, for everyone in the family. Copies on this phone stay (use Remove from this phone for those).") },
         confirmButton = {
             TextButton(onClick = {
@@ -231,11 +240,14 @@ fun SelectionBar(selected: List<Item>, onClear: () -> Unit, onChanged: () -> Uni
                     LibraryDb.get(context).removeRemote(remoteIds)
                 }
                 onClear()
-            }) { Text("Move to trash") }
+            }) { Text("Delete for everyone", color = Danger) }
         },
         dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
     )
 }
+
+/** Red for the one action that deletes for the whole family. */
+private val Danger = androidx.compose.ui.graphics.Color(0xFFFF6B6B)
 
 /** One line of the "More" sheet: icon, label, and a short explanation. */
 @Composable

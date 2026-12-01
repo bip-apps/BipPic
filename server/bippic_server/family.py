@@ -409,7 +409,9 @@ Sign in to BipPic. Otherwise ask for a new invite.</p>"""
         with db.tx() as c:
             inv = live_invite(c, code)
             if c.execute("SELECT 1 FROM members WHERE email = ?", (email,)).fetchone():
-                raise HTTPException(409, "This email is already in the family. Sign in instead.")
+                # Often a child given a parent's email: say how to make it their own (+name).
+                raise HTTPException(409, "This email is already in the family. Sign in instead. For a child, use a "
+                                         "parent's email with +name added, like parent+sam@example.org.")
             c.execute("UPDATE invites SET used = 1 WHERE id = ?", (inv["id"],))
             rid = c.execute("INSERT INTO join_requests (invite_id, name, email, role, status, poll_hash, created_at) "
                             "VALUES (?,?,?,?,?,?,?)", (inv["id"], body.name.strip(), email, inv["role"], "pending",

@@ -62,6 +62,16 @@ object BackupRules {
     fun isExistingUser(hadBackupSettings: Boolean, backedUpCount: Int): Boolean = hadBackupSettings || backedUpCount > 0
 
     /**
+     * Ask "Back up this phone?" after this sign-in? Only the very first one on this phone (owner,
+     * 2026-11-30: the person chooses): never asked before, and no backup settings or backup run yet.
+     * Someone already using BipPic (an update, or signing in again) keeps what they have.
+     */
+    fun askFirstChoice(alreadyDecided: Boolean, hadBackupSettings: Boolean): Boolean = !alreadyDecided && !hadBackupSettings
+
+    /** Automatic backup waits while that first question is unanswered, so nothing goes before the person chose. */
+    fun autoNow(auto: Boolean, firstChoicePending: Boolean): Boolean = auto && !firstChoicePending
+
+    /**
      * What the one-time "What should BipPic back up?" question shows ticked: exactly what happens
      * today, so saving without changes changes nothing. With every folder (the old behaviour),
      * that is all of them.

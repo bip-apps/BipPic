@@ -94,9 +94,33 @@ object Status {
         return !prefs(context).getBoolean("folders_asked", true)
     }
 
+    /**
+     * Called when a sign-in (or an approved join) finishes. On the very first one on this phone, the
+     * "Back up this phone?" question is set to show ([firstChoicePending]); anyone with backup settings
+     * already (an update, or signing in again) is never asked and keeps what they have.
+     */
+    fun signedIn(context: Context) {
+        val p = prefs(context)
+        val hadSettings = p.contains("wifi_only") || p.contains("charging_only") || p.contains("last_run") ||
+            p.contains("folders_mode")
+        val ask = BackupRules.askFirstChoice(p.contains("first_choice"), hadSettings)
+        p.edit().putString("first_choice", if (ask) "pending" else "done").commit()
+        if (ask) _changes.value++
+    }
+
+    /** True while the first "Back up this phone?" question waits for an answer (automatic backup waits too). */
+    fun firstChoicePending(context: Context): Boolean = prefs(context).getString("first_choice", null) == "pending"
+
+    /** The person answered the first question: their choices are saved, automatic backup may start. */
+    fun firstChoiceDone(context: Context) {
+        prefs(context).edit().putString("first_choice", "done").commit()
+        _changes.value++
+    }
+
     /** Everything backup needs to decide what to send. */
     fun rules(context: Context): BackupRules.Rules {
         val s = settings(context)
-        return BackupRules.Rules(s.auto, folders(context), s.videos, s.since, s.wifiOnly, s.mobilePhotos)
+        return BackupRules.Rules(BackupRules.autoNow(s.auto, firstChoicePending(context)), folders(context), s.videos, s.since,
+            s.wifiOnly, s.mobilePhotos)
     }
 }

@@ -89,4 +89,14 @@ class BackupRulesTest {
         assertEquals("Camera and 1 more", BackupRules.summary(all, setOf(BackupRules.CAMERA, "3")))
         assertEquals("No folder", BackupRules.summary(all, emptySet()))
     }
+
+    @Test fun firstBackupQuestionOnlyOnTheFirstSignIn() {
+        assertTrue(BackupRules.askFirstChoice(alreadyDecided = false, hadBackupSettings = false))   // brand-new phone
+        assertFalse(BackupRules.askFirstChoice(alreadyDecided = false, hadBackupSettings = true))   // update / signed in before
+        assertFalse(BackupRules.askFirstChoice(alreadyDecided = true, hadBackupSettings = false))   // signing in again later
+        // Nothing goes by itself until it is answered; then the person's own choice.
+        assertFalse(BackupRules.autoNow(auto = true, firstChoicePending = true))
+        assertTrue(BackupRules.autoNow(auto = true, firstChoicePending = false))
+        assertFalse(BackupRules.autoNow(auto = false, firstChoicePending = false))
+    }
 }

@@ -98,7 +98,10 @@ fun AppRoot(activity: MainActivity) {
     androidx.compose.material3.MaterialTheme(colorScheme = BipColors, typography = BipType) {
         Surface(Modifier.fillMaxSize(), color = Palette.ground) {
             if (showTour) TourScreen { FirstRun.markSeen(activity); showTour = false }
-            else if (!signedIn) androidx.compose.runtime.key(connectTick) { SignInScreen(activity, immich) { signedIn = true } }
+            else if (!signedIn) androidx.compose.runtime.key(connectTick) { SignInScreen(activity, immich) {
+                // The first sign-in on this phone asks "Back up this phone?" (FirstBackupChoice) before backing up.
+                app.bippic.backup.Status.signedIn(activity); signedIn = true
+            } }
             else Main(activity) { signedIn = false }
             ConnectDialog(activity, immich, signedIn) { connectTick++ }
             JoinDialog(activity, immich, signedIn) { connectTick++ }
@@ -268,6 +271,54 @@ private fun SignInScreen(activity: MainActivity, immich: Immich, onDone: () -> U
         }
     }
 
+    // Scanned with "Join with an invite" but it's the server's own address (the admin page's
+    // "or scan this code"): offer to sign in there instead of a dead end.
+    var scannedServer by remember { mutableStateOf<String?>(null) }
+    fun scannedInvite(text: String) {
+        family.parseInvite(text)?.let { activity.join.value = it; return }
+        val a = JoinLink.serverAddress(text)
+        when {
+            a == null -> error = "That's not a BipPic invite. Ask your family's admin to show the invite QR code again."
+            // A "Home Wi-Fi only" server with its pin: the same "Connect to …?" as the installer's QR code.
+            a.fingerprint != null -> activity.connect.value = HomePin.Connect(a.url, a.fingerprint)
+            else -> { error = null; scannedServer = a.url }
+        }
+    }
+    /** Checks that a server answers at [url], then this phone signs in there (nothing changes if it doesn't). */
+    suspend fun useServer(url: String) {
+        val ok = withContext(Dispatchers.IO) {
+            runCatching {
+                HomePin.secure(okhttp3.OkHttpClient.Builder()).build().newCall(okhttp3.Request.Builder().url("$url/api/server/ping").build())
+                    .execute().use { it.isSuccessful }
+            }.getOrDefault(false)
+        }
+        if (!ok) throw Exception("No server answers at $url. Check the address.")
+        val known = (listOf(immich.tailscaleUrl) + immich.internetUrls).mapNotNull { HomePin.hostOf(it) }
+        if (HomePin.hostOf(url) !in known) {
+            immich.internetUrls = listOf(url)
+            family.serverUrl = url
+            internet = url
+        }
+        hasAddress = true
+    }
+    scannedServer?.let { url ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { scannedServer = null },
+            title = { Text("This is your server's address") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(url, fontWeight = FontWeight.SemiBold)
+                    Text("It's not an invite. Already have an account on this server? Sign in with it. " +
+                        "New here? Ask your family's admin for an invite.")
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { scannedServer = null; run { useServer(url) } }) { Text("Sign in with it") }
+            },
+            dismissButton = { TextButton(onClick = { scannedServer = null }) { Text("Cancel") } },
+        )
+    }
+
     // An invite the person just said OK to (JoinDialog): straight to the profile form.
     val confirmed = activity.joinConfirmed.value
     LaunchedEffect(confirmed) {
@@ -327,10 +378,7 @@ private fun SignInScreen(activity: MainActivity, immich: Immich, onDone: () -> U
                     "or scan the QR code the BipPic home installer shows.",
                     color = Palette.muted)
                 OutlinedButton(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = {
-                    activity.scan({ text ->
-                        val j = family.parseInvite(text)
-                        if (j == null) error = "That's not a BipPic invite" else activity.join.value = j
-                    }, "Scan the invite QR code")
+                    activity.scan({ text -> scannedInvite(text) }, "Scan the invite QR code")
                 }) { Text("Join with an invite") }
                 TypeACode(busy, onJoin = { activity.join.value = it }, onError = { error = it })
                 var address by remember { mutableStateOf("") }
@@ -338,20 +386,7 @@ private fun SignInScreen(activity: MainActivity, immich: Immich, onDone: () -> U
                     placeholder = { Text("photos.example.org") }, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.fillMaxWidth())
                 Button(enabled = !busy && address.contains("."), modifier = Modifier.fillMaxWidth(), onClick = {
-                    run {
-                        val url = Immich.normalize(address)
-                        val ok = withContext(Dispatchers.IO) {
-                            runCatching {
-                                app.bippic.immich.HomePin.secure(okhttp3.OkHttpClient.Builder()).build().newCall(okhttp3.Request.Builder().url("$url/api/server/ping").build())
-                                    .execute().use { it.isSuccessful }
-                            }.getOrDefault(false)
-                        }
-                        if (!ok) throw Exception("No server answers at $url. Check the address.")
-                        immich.internetUrls = listOf(url)
-                        family.serverUrl = url
-                        internet = url
-                        hasAddress = true
-                    }
+                    run { useServer(Immich.normalize(address)) }
                 }) { Text(if (busy) "Checking…" else "Continue") }
             }
             else -> {
@@ -362,10 +397,7 @@ private fun SignInScreen(activity: MainActivity, immich: Immich, onDone: () -> U
                     Text(if (busy) "Opening…" else "Sign in with passkey")
                 }
                 OutlinedButton(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = {
-                    activity.scan({ text ->
-                        val j = family.parseInvite(text)
-                        if (j == null) error = "That's not a BipPic invite" else activity.join.value = j
-                    }, "Scan the invite QR code")
+                    activity.scan({ text -> scannedInvite(text) }, "Scan the invite QR code")
                 }) { Text("Join with an invite") }
                 TypeACode(busy, onJoin = { activity.join.value = it }, onError = { error = it })
                 TextButton(onClick = { showPassword = !showPassword }) { Text(if (showPassword) "Hide password sign-in" else "Use a password instead") }
@@ -408,6 +440,9 @@ private fun JoinForm(busy: Boolean, onSend: (String, String) -> Unit, onCancel: 
     OutlinedTextField(name, { name = it.take(40) }, label = { Text("Your name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
     OutlinedTextField(email, { email = it.trim() }, label = { Text("Email") }, singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = Modifier.fillMaxWidth())
+    // Every account needs its own email (it is the sign-in name); a child often has none (owner's test guide, 2026-12-01).
+    Text("A child without email? Use a parent's with +name added, like parent+sam@example.org.", fontSize = 12.sp,
+        color = Palette.muted)
     Button(enabled = !busy && name.isNotBlank() && email.contains("@"), modifier = Modifier.fillMaxWidth(),
         onClick = { onSend(name, email) }) { Text(if (busy) "Sending…" else "Send") }
     TextButton(onClick = onCancel) { Text("Cancel") }

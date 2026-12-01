@@ -68,6 +68,29 @@ object JoinLink {
         return "https://${uri.rawAuthority}"
     }
 
+    /** A server's plain address (not an invite): where to sign in, and its pin for a "Home Wi-Fi only" one. */
+    data class Address(val url: String, val fingerprint: String? = null)
+
+    /**
+     * Scanned with "Join with an invite" but it's the server's own address (the admin page's "or scan
+     * this code"): `https://host[:port][/][#fp=<sha256>]` -> [Address], so BipPic can offer to sign in
+     * there. Null for an invite, http, any path, or a fingerprint that is there but wrong (never used
+     * without its pin, same rule as the invite).
+     */
+    fun serverAddress(text: String?): Address? {
+        val raw = text?.trim().orEmpty()
+        if (parse(raw) != null) return null
+        val uri = runCatching { URI(raw) }.getOrNull() ?: return null
+        if (!uri.scheme.equals("https", true) || uri.host.isNullOrEmpty() || uri.rawQuery != null) return null
+        if (!uri.rawPath.isNullOrEmpty() && uri.rawPath != "/") return null
+        val frag = uri.rawFragment
+        val fp = if (frag.isNullOrEmpty()) null else {
+            if (!frag.startsWith("fp=")) return null
+            HomePin.normalize(frag.removePrefix("fp=")) ?: return null
+        }
+        return Address("https://${uri.rawAuthority}", fp)
+    }
+
     /** Typed by hand ("Type a code"): the server address (https:// optional) and the code, or a pasted link. */
     fun fromTyped(address: String, code: String): Join? {
         parse(code)?.let { return it }

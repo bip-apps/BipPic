@@ -338,3 +338,20 @@ def test_the_pin_only_goes_on_links_to_a_home_ip_address():
     assert f"&fp={fp}" in app_link("https://192.168.1.20:7444", "CODE", fp)
     assert "#fp=" not in qr_link("https://photos.example.org", "CODE", fp)
     assert "&fp=" not in app_link("https://home.tail1234.ts.net:8443", "CODE", fp)
+
+
+def test_a_child_can_join_with_a_parents_email_plus_a_name(env):
+    """Owner's first-use test guide, 2026-12-01: the profile form needs an email, even for a child.
+    Every account needs its own (it is the sign-in name), so a parent's exact email is refused with
+    a hint, and the same email with +name is a separate account."""
+    client, fakes = env
+    client.get("/family/me", headers=h(ADMIN_KEY))
+    inv = client.post("/family/invites", json={"name": "Sam", "role": "kid"}, headers=h(ADMIN_KEY)).json()
+    code = code_of(inv["url"])
+    refused = join(client, code, "Sam", "massi@example.org")
+    assert refused.status_code == 409 and "+name" in refused.json()["detail"]
+    r = join(client, code, "Sam", "Massi+Sam@example.org")                # the invite was not used up by the refusal
+    assert r.status_code == 200 and r.json()["status"] == "approved"
+    assert fakes.created_immich[-1]["email"] == "massi+sam@example.org"
+    roles = {m["name"]: m["role"] for m in client.get("/family/members", headers=h(ADMIN_KEY)).json()}
+    assert roles["Sam"] == "kid"

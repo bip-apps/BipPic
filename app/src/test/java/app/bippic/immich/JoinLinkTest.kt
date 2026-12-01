@@ -71,4 +71,19 @@ class JoinLinkTest {
         // Pasted in "Type a code": the pin comes along.
         assertEquals(fp, JoinLink.fromTyped("", "https://192.168.1.20:8443/join/$code#fp=$fp")!!.fingerprint)
     }
+
+    @Test fun plainServerAddressIsNotAnInviteButCanSignIn() {
+        // The admin page's "(or scan this code)": the server's own address.
+        assertEquals(JoinLink.Address("https://photos.example.org"), JoinLink.serverAddress("https://photos.example.org/"))
+        assertEquals(JoinLink.Address("https://192.168.1.20:8443", fp),
+            JoinLink.serverAddress(" https://192.168.1.20:8443#fp=${fp.uppercase()} "))
+        assertNull(JoinLink.serverAddress("https://photos.example.org/join/$code"))   // an invite: joined, not this
+        assertNull(JoinLink.serverAddress("http://photos.example.org"))               // not https
+        assertNull(JoinLink.serverAddress("https://photos.example.org/admin"))        // a path
+        assertNull(JoinLink.serverAddress("https://photos.example.org/?x=1"))         // a query
+        assertNull(JoinLink.serverAddress("https://192.168.1.20:8443#fp=abc"))        // bad pin: never without it
+        assertNull(JoinLink.serverAddress("https://a.org#other"))
+        assertNull(JoinLink.serverAddress("hello"))
+        assertNull(JoinLink.serverAddress(null))
+    }
 }

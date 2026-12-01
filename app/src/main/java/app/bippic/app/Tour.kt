@@ -81,8 +81,9 @@ private val pages = listOf(
     TourPage(Icons.Default.Lock, Palette.green, "Your photos stay yours",
         "They live on your own family server, not in someone else's cloud. Only you and the people you let in can see them."),
     TourPage(Icons.Default.CloudUpload, Palette.blue, "Backup is your choice",
-        "Turn backup on and pick the folders you want. Nothing is ever deleted from this phone unless you approve it, " +
-            "in Settings > Free up space."),
+        "After you sign in, choose whether BipPic backs up by itself and which folders (the camera to start with). " +
+            "Change it any time in Settings (your initial, top right) > Backup. Nothing is ever deleted from this phone unless you approve it, " +
+            "in Settings > Phone space > Free up space on this phone."),
     TourPage(Icons.Default.Groups, Palette.amber, "Share with your family",
         "Share albums with family and show photos on the TV. Got an invite? Tap Join with an invite and scan its QR code."),
 )

@@ -156,6 +156,7 @@ fun PhotosScreen(
             }
         }
         BackupFolderQuestion()   // once, for people who backed up before folders could be chosen
+        FirstBackupChoice()      // once, after the first sign-in or join on this phone
         if (backupSheet) BackupSheet(activity, version, refreshing, waitingHere, onDismiss = { backupSheet = false }) {
             scope.launch { refreshing = true; onRefresh(); refreshing = false }
         }

@@ -129,3 +129,76 @@ fun BackupFolderQuestion() {
         onDismiss = { ask = false },
     )
 }
+
+/**
+ * "Back up this phone?" once, right after the first sign-in or join on this phone (owner, 2026-11-30:
+ * the person chooses whether backup is automatic, and what it takes). Shows the defaults (automatic,
+ * camera folder, videos, Wi-Fi only) so "Done" as is keeps them; automatic backup waits until then.
+ * Never shown to someone already using BipPic ([Status.signedIn]). All of it stays in Settings > Backup.
+ */
+@Composable
+fun FirstBackupChoice() {
+    val context = LocalContext.current
+    var ask by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        ask = withContext(Dispatchers.IO) { runCatching { Status.firstChoicePending(context) }.getOrDefault(false) }
+    }
+    if (!ask) return
+    var s by remember { mutableStateOf(Status.settings(context)) }
+    var folders by remember { mutableStateOf(Status.folders(context)) }
+    var pickFolders by remember { mutableStateOf(false) }
+    val folderList by produceState(emptyList<BackupRules.Folder>(), folders) {
+        value = withContext(Dispatchers.IO) { runCatching { Library.folders(context) }.getOrDefault(emptyList()) }
+    }
+    AlertDialog(
+        onDismissRequest = {},   // one tap on Done; nothing is sent by itself until then
+        title = { Text("Back up this phone?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("BipPic can copy new photos from this phone to your family server by itself. You can change this any " +
+                    "time in Settings > Backup.", style = MaterialTheme.typography.bodyMedium, color = Palette.muted)
+                Line("Back up automatically", if (s.auto) "New photos, by themselves" else "Off: only when you tap Back up now",
+                    s.auto) { s = s.copy(auto = it) }
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { pickFolders = true },
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Folders to back up", style = MaterialTheme.typography.bodyLarge)
+                        Text(BackupRules.summary(folderList, folders), style = MaterialTheme.typography.bodySmall, color = Palette.muted)
+                    }
+                    Text("Change", style = MaterialTheme.typography.labelLarge, color = Palette.blue)
+                }
+                Line("Back up videos", null, s.videos) { s = s.copy(videos = it) }
+                Line("Only on Wi-Fi", "Saves mobile data", s.wifiOnly) { s = s.copy(wifiOnly = it) }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                Status.saveFolders(context, folders)
+                Status.saveSettings(context, s)
+                Status.firstChoiceDone(context)
+                LibraryBackupWorker.schedule(context)
+                LibraryBackupWorker.runNow(context, manual = false)   // does nothing when automatic backup is off
+                ask = false
+            }) { Text("Done") }
+        },
+    )
+    if (pickFolders) BackupFoldersDialog(
+        title = "Folders to back up",
+        intro = "Tick the folders BipPic should back up from this phone. The camera is ticked to start with.",
+        initial = folders,
+        onSave = { ids -> folders = ids; pickFolders = false },
+        onDismiss = { pickFolders = false },
+    )
+}
+
+/** One switch line of the first backup question: the whole row toggles. */
+@Composable
+private fun Line(title: String, sub: String?, on: Boolean, flip: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { flip(!on) }, verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            sub?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.muted) }
+        }
+        androidx.compose.material3.Switch(on, flip)
+    }
+}
