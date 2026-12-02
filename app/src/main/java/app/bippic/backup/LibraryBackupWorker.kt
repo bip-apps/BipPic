@@ -99,6 +99,8 @@ class LibraryBackupWorker(context: Context, params: WorkerParameters) : Coroutin
             }
             runCatching { Library.syncServer(ctx) }
             runCatching { app.bippic.immich.FamilyTv.refreshRules(ctx) }
+            // Photo frames showing one of my albums: its new photos too.
+            runCatching { app.bippic.immich.Frames.refresh(ctx) }
             Status.set(ctx, pending = Library.waiting(ctx, rules).size, running = false, lastRun = System.currentTimeMillis())
             if (uploaded > 0) app.bippic.notify.Notify.show(ctx, app.bippic.notify.Notify.BACKUP, 9001,
                 "${app.bippic.notify.Notify.plural(uploaded)} backed up", "Safe on your family server.")

@@ -97,6 +97,8 @@ fun FamilyTab(push: (Overlay) -> Unit, waitingApproval: Int) {
             if (why.isNotEmpty()) Text(why, style = MaterialTheme.typography.bodySmall, color = Palette.muted)
         }
         error?.let { Text(it, color = Palette.amber, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 18.dp)) }
+        // Where you stand, in one line (green "All private", or amber "2 things shared outside the family").
+        PrivacyCheckLine({ push(Overlay.Privacy) }, Modifier.padding(horizontal = 18.dp, vertical = 6.dp))
 
         // 2. What's new.
         Section("Latest from the family")
@@ -113,6 +115,10 @@ fun FamilyTab(push: (Overlay) -> Unit, waitingApproval: Int) {
         // 3. Shared albums.
         Section("Shared albums")
         AlbumGrid(push, shared = true)
+
+        // Photo frames ("Grandparents mode"): adults set them up; hearts from them, quietly, on my photos.
+        if (!family.isKid) FramesEntry(onOpen = { push(Overlay.Frames) },
+            onHearts = { title, items -> push(Overlay.Results(title) { items }) })
 
         // 4. Members and TVs.
         Row(Modifier.padding(horizontal = 18.dp, vertical = 14.dp).fillMaxWidth().clip(Gold.medium).background(Palette.card)

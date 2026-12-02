@@ -82,3 +82,10 @@ licenses).
 | [Pocket ID](https://pocket-id.org) | passkey sign-in (OIDC) | BSD-2-Clause |
 
 BipPic talks to them over their network APIs; you install them yourself (see `server/SETUP.md`).
+
+## Trademarks
+
+Immich, Pocket ID, Android, Google, Fire TV, Amazon, Tailscale, Cloudflare, OpenStreetMap and other
+names are trademarks of their respective owners. BipPic is not affiliated with, endorsed by or
+sponsored by any of them; the names are used only to describe what BipPic works with. See
+[LEGAL.md](LEGAL.md).

@@ -130,6 +130,8 @@ class PhotoDream : DreamService() {
         val store = TvStore(this)
         val token = store.token
         if (token == null) { caption.text = "Open BipPic on this TV to link it"; return }
+        // A photo frame's key opens only the frame (TvFrame.kt), not the family TV's screensaver.
+        if (store.frame) { caption.text = "Open BipPic on this TV to see the family's photos"; return }
         val api = TvApi(this, store.server, token)
         var front = a
         var back = b

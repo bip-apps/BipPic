@@ -406,7 +406,7 @@ private fun LinkQr(bmp: Bitmap) {
  * the whole family's), with how often it was opened, when it ends, its log, Stop, and "Stop all".
  */
 @Composable
-fun SharedOutsideScreen(onClose: () -> Unit) {
+fun SharedOutsideScreen(onClose: () -> Unit, onPrivacy: (() -> Unit)? = null) {
     val context = LocalContext.current
     val family = remember { Family.get(context) }
     val scope = rememberCoroutineScope()
@@ -443,6 +443,8 @@ fun SharedOutsideScreen(onClose: () -> Unit) {
             Text("Friends see large copies with the town only. Links show smaller copies with no location, view only, and " +
                 "stop by themselves. Never the originals.",
                 style = MaterialTheme.typography.bodySmall, color = Palette.muted, modifier = Modifier.padding(horizontal = Gold.s5))
+            // Everything else about where you stand (family, this phone, your server) is one tap away.
+            if (onPrivacy != null) PrivacyCheckLine(onPrivacy, Modifier.padding(horizontal = Gold.s4, vertical = Gold.s3))
             error?.let { Text(it, color = Palette.amber, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = Gold.s5, vertical = Gold.s2)) }
             when {
                 list == null -> Box(Modifier.fillMaxWidth().padding(Gold.s6), contentAlignment = Alignment.Center) { CircularProgressIndicator() }

@@ -4,21 +4,19 @@ All notable changes to BipPic. The apps and the server share one version (`VERSI
 
 ## [Unreleased]
 
-## [0.11.0] - preview (2026-12-01)
+## [0.11.0] - preview 2 (2026-12-02)
 
 Preview: try it, report problems; the stable version stays 0.10.0.
 
-- **Circles: Family, Friends, Others.** "Who can see this?" when sharing. The server applies each circle's rules; a
-  share can be stricter than its circle, never looser. Kids can't share outside the family ("Ask a parent").
-- **Others: links that clean up after themselves.** View-only, smaller copies with no location, camera or other hidden
-  details; never the originals. Expire after 1, 7 or 30 days; optional PIN and view limit; a first page with no photo
-  so chat previews don't show or count anything. Needs a server reachable from the internet (your own domain).
-- **Friends.** Invite a friend with a QR code; they get a simple "Shared with you" screen: albums you share with all
-  friends or chosen ones, large copies with the date and town only (no exact location, faces or camera details),
-  view-only unless you allow downloads, likes and short comments. Friends have no access to your library. Remove a
-  friend: access ends at once.
-- **Settings > Shared outside the family:** every link and Friends share, who opened it, Stop, Stop all.
-- Photos only for now (videos come later); you can share your own photos.
+New since preview 1:
+- **Privacy check:** one calm screen: "All private" or what is shared outside the family, who is in your circles,
+  this phone's backup, how your server is reached, how you signed in. Every line has one clear action.
+- **Photo frames ("Grandparents mode"):** turn a TV or an old tablet into a family photo frame. New photos appear by
+  themselves, with memories mixed in; night hours; works offline; a big heart the family sees ("Grandma loved this").
+  The frame can only show photos and send hearts; remove it from your phone and it stops at once.
+
+From preview 1: circles: Family, Friends ("Shared with you", large copies, town only, view-only unless you allow
+downloads) and Others (expiring links with cleaned copies, optional PIN).
 
 ## [0.10.0]
 

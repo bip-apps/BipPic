@@ -199,6 +199,11 @@ def family_router(db: Database, cfg: FamilyConfig) -> APIRouter:
 
     # ----- who is calling (the app's own Immich key) -----
 
+    # Photo frames (both builds): their tables exist before anyone calls, so member() can refuse their keys.
+    from . import frames as frames_mod
+    with db.lock:
+        frames_mod.init(db.conn)
+
     if cfg.circles:
         from . import friends as friends_mod
         with db.lock:
@@ -208,6 +213,9 @@ def family_router(db: Database, cfg: FamilyConfig) -> APIRouter:
         if not x_api_key:
             raise HTTPException(401, "missing key")
         k = _h(x_api_key)
+        if frames_mod.is_frame_key(db, x_api_key):
+            # A photo frame's key: it shows photos and nothing else, and is never sent to Immich.
+            raise HTTPException(403, frames_mod.NOT_FOR_FRAMES)
         if cfg.circles and friends_mod.is_friend_key(db, x_api_key):
             # A friend's phone: never a family member, and its key is never sent to Immich.
             raise HTTPException(403, friends_mod.NOT_A_FRIEND)
@@ -863,7 +871,9 @@ Sign in to BipPic. Otherwise ask for a new invite.</p>"""
                 return {"status": "waiting" if row["expires_at"] >= now() else "expired"}
             # Handed over once, then forgotten by the server.
             c.execute("DELETE FROM tv_pairs WHERE code_hash = ?", (_h(code),))
-            return {"status": "linked", "token": row["api_key"], "name": row["name"]}
+            # A TV linked as a photo frame (frames.py): its frame-only key, and the TV shows only the frame.
+            kind = {"kind": "frame"} if row["role"] == "frame" else {}
+            return {"status": "linked", "token": row["api_key"], "name": row["name"], **kind}
 
     # ----- the family, for everyone; requests and changes, for the admin -----
 
@@ -997,6 +1007,8 @@ Sign in to BipPic. Otherwise ask for a new invite.</p>"""
     r.include_router(tv_routes)
     if cfg.tv_sync:
         tv_service.start()
+    # Photo frames ("Grandparents mode"): a TV or a tablet showing what the family TV may show (frames.py).
+    r.include_router(frames_mod.frames_router(db, cfg, member, tv_service))
     r.tv_service = tv_service       # for tests and maintenance
     r.member_dep = member           # who is calling, for the circles routes (main.py)
     return r

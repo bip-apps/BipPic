@@ -92,7 +92,7 @@ import kotlinx.coroutines.withContext
 
 @Composable
 fun AppSettings(activity: MainActivity, onBack: () -> Unit, freeUp: (List<app.bippic.library.LibraryDb.Local>) -> Unit, onSignedOut: () -> Unit,
-                onFamily: () -> Unit = {}, onTour: () -> Unit = {}) {
+                onFamily: () -> Unit = {}, onTour: () -> Unit = {}, onPrivacy: () -> Unit = {}) {
     val immich = remember { Immich.get(activity) }
     val progress by Status.progress.collectAsState()
     var backup by remember { mutableStateOf(Status.settings(activity)) }
@@ -129,7 +129,7 @@ fun AppSettings(activity: MainActivity, onBack: () -> Unit, freeUp: (List<app.bi
     var showFreeUp by remember { mutableStateOf(false) }
     if (showFreeUp) FreeUpSpaceScreen(activity, onClose = { showFreeUp = false; tick++ }) { approved -> freeUp(approved) }
     var showOutside by remember { mutableStateOf(false) }
-    if (showOutside) SharedOutsideScreen(onClose = { showOutside = false })
+    if (showOutside) SharedOutsideScreen(onClose = { showOutside = false }, onPrivacy = { showOutside = false; onPrivacy() })
 
     Column(Modifier.fillMaxSize().background(Palette.ground).statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(start = Gold.s2, top = Gold.s2, end = Gold.s4, bottom = Gold.s2),
@@ -138,6 +138,9 @@ fun AppSettings(activity: MainActivity, onBack: () -> Unit, freeUp: (List<app.bi
             Text("Settings", style = MaterialTheme.typography.headlineMedium)
         }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+
+        // ---- "where do I stand?" first: the Privacy check, with its one-line answer
+        PrivacyCheckLine(onPrivacy, Modifier.padding(horizontal = Gold.s4, vertical = Gold.s2))
 
         // ---- who and where: the profile card
         Row(Modifier.padding(horizontal = Gold.s4, vertical = Gold.s3).fillMaxWidth().clip(Gold.large)

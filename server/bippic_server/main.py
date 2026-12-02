@@ -29,6 +29,7 @@ from .public_get import public_get_router
 from .circles import circles_enabled
 from .share_gateway import share_router
 from .friends import friends_router
+from .privacy import privacy_router
 from .maps import MapMaker
 
 VERSION = (Path(__file__).parent / "VERSION").read_text().strip()
@@ -170,6 +171,8 @@ def create_app(data_dir: Path, admin_token: str, family: Optional[FamilyConfig] 
                                      background=family.circles_background)
             app.include_router(friends)
             app.state.friends = friends
+        # Privacy check (both builds): one read-only summary of "where do I stand?" (privacy.py).
+        app.include_router(privacy_router(db, family, fam.member_dep))
 
     def object_path(oid: str) -> Path:
         return objects_dir / oid[:2] / oid

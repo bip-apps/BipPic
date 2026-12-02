@@ -35,11 +35,20 @@ fun DetailsSheet(item: Item, onDismiss: () -> Unit) {
     val asset by produceState<JSONObject?>(null, item.key) {
         value = item.assetId?.let { id -> runCatching { withContext(Dispatchers.IO) { JSONObject(Immich.get(context).get("/api/assets/$id")) } }.getOrNull() }
     }
+    // "Grandma's TV loved this": hearts from the family's photo frames (frames.py), quietly, no notification.
+    val hearts by produceState<List<Pair<String, Long>>>(emptyList(), item.key) {
+        value = item.assetId?.let { id -> runCatching { withContext(Dispatchers.IO) { app.bippic.immich.Frames.heartsOn(context, id) } }
+            .getOrNull() }.orEmpty()
+    }
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Palette.card) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = Gold.s5, vertical = Gold.s3),
             verticalArrangement = Arrangement.spacedBy(Gold.s4)) {
             Text(DateFormat.getDateTimeInstance(DateFormat.FULL, DateFormat.SHORT).format(Date(item.taken)),
                 style = MaterialTheme.typography.titleMedium)
+            hearts.forEach { (frame, at) ->
+                Text("❤️ $frame loved this · " + CircleWords.ago(at, System.currentTimeMillis() / 1000),
+                    style = MaterialTheme.typography.bodyMedium)
+            }
             val a = asset
             val exif = a?.optJSONObject("exifInfo")
             fun s(o: JSONObject?, k: String) = o?.optString(k)?.takeIf { it.isNotBlank() && it != "null" }

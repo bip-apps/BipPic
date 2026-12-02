@@ -156,6 +156,7 @@ class TvActivity : ComponentActivity() {
         if (!Regex("^[A-Za-z0-9_-]{32,64}$").matches(token)) return
         val store = TvStore(this)
         store.token = token
+        store.frame = false                      // the install helper links a family TV, never a frame
         intent.getStringExtra("tv_name")?.takeIf { it.isNotBlank() }?.let { store.name = it.take(40) }
         intent.removeExtra("link_token")
     }
@@ -189,13 +190,19 @@ private sealed interface Screen {
     data class Viewer(val photos: List<Photo>, val index: Int, val slideshow: Boolean, val from: String? = null,
                       val title: String? = null, val ordered: Boolean = false) : Screen
     data object Settings : Screen
+    /** Linked as a photo frame ("Grandparents mode"): only the frame, nothing else (TvFrame.kt). */
+    data object Frame : Screen
 }
 
 @Composable
 private fun TvRoot() {
     val context = LocalContext.current
     val store = remember { TvStore(context) }
-    var stack by remember { mutableStateOf(listOf<Screen>(if (store.token == null) Screen.Link else Screen.Home)) }
+    var stack by remember { mutableStateOf(listOf<Screen>(when {
+        store.token == null -> Screen.Link
+        store.frame -> Screen.Frame
+        else -> Screen.Home
+    })) }
     val pop: () -> Unit = { if (stack.size > 1) stack = stack.dropLast(1) }
     val open: Opener = { list, i, show, title -> if (list.isNotEmpty()) stack = stack + Screen.Viewer(list, i, show, title = title) }
     val home = remember { HomeMemory() }
@@ -204,6 +211,7 @@ private fun TvRoot() {
     // "Show on TV" from a phone: opens what was sent, whatever screen is showing, and says who sent it.
     LaunchedEffect(store.token) {
         val token = store.token ?: return@LaunchedEffect
+        if (store.frame) return@LaunchedEffect           // a photo frame: no "Show on TV"
         val api = TvApi(context, store.server, token)
         while (true) {
             delay(3000)
@@ -221,24 +229,28 @@ private fun TvRoot() {
             // Only a build without a built-in server ("open" flavor) starts with no address: ask once.
             var server by remember { mutableStateOf(store.server) }
             if (server.isBlank()) ServerScreen { store.server = it; server = it }
-            else LinkScreen(store) { token -> store.token = token; stack = listOf(Screen.Home) }
+            else LinkScreen(store) { token, frame ->
+                store.token = token; store.frame = frame
+                stack = listOf(if (frame) Screen.Frame else Screen.Home)
+            }
         }
         Screen.Home -> HomeScreen(store, home, onOpen = open, onCollection = { stack = stack + Screen.Collection(it) },
             onResume = { e -> stack = stack + Screen.Viewer(e.photos, e.index, e.slideshow, title = e.title, ordered = true) },
             onUnlinked = { store.token = null; stack = listOf(Screen.Link) }, onSettings = { stack = stack + Screen.Settings })
         Screen.Settings -> SettingsScreen()
+        Screen.Frame -> FrameMode(store) { store.token = null; store.frame = false; stack = listOf(Screen.Link) }
         is Screen.Collection -> CollectionScreen(store, s.section, s.memory, onOpen = open)
         is Screen.Viewer -> ViewerScreen(store, s, onBack = pop)
     }
     // Bip pops in at the corner for a few seconds when he has news, then leaves.
-    TvBipCorner(androidx.compose.ui.Modifier.align(Alignment.BottomEnd).padding(end = 36.dp, bottom = 28.dp))
+    if (stack.last() != Screen.Frame) TvBipCorner(androidx.compose.ui.Modifier.align(Alignment.BottomEnd).padding(end = 36.dp, bottom = 28.dp))
     }
 }
 
 // ---------------------------------------------------------------- link (once, when installing)
 
 @Composable
-private fun LinkScreen(store: TvStore, onLinked: (String) -> Unit) {
+private fun LinkScreen(store: TvStore, onLinked: (String, Boolean) -> Unit) {
     val context = LocalContext.current
     var code by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -257,7 +269,8 @@ private fun LinkScreen(store: TvStore, onLinked: (String) -> Unit) {
                 val st = runCatching { withContext(Dispatchers.IO) { api.pairStatus(code!!, secret) } }.getOrNull() ?: continue
                 if (st.optString("status") == "linked") {
                     store.name = st.optString("name", "TV")
-                    onLinked(st.getString("token"))
+                    // "kind": "frame": a phone linked this TV as a photo frame (Family > Photo frames).
+                    onLinked(st.getString("token"), st.optString("kind") == "frame")
                     return@LaunchedEffect
                 }
             }
@@ -270,6 +283,8 @@ private fun LinkScreen(store: TvStore, onLinked: (String) -> Unit) {
             Step("2", "Tap \"Link a TV\"")
             Step("3", "Scan this code. That's all, once.")
             Text("The TV shows the family's photos, except what each person chooses to keep off it.",
+                style = MaterialTheme.typography.bodyLarge, color = Muted)
+            Text("A photo frame for grandparents? On the phone: Family > Photo frames > Add a photo frame > A TV, then scan this code.",
                 style = MaterialTheme.typography.bodyLarge, color = Muted)
             error?.let { Text(it, style = MaterialTheme.typography.bodyLarge, color = Amber) }
         }

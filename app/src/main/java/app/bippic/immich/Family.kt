@@ -58,7 +58,7 @@ class Family private constructor(private val context: Context) {
         prefs.edit().remove("pkce_state").remove("pkce_verifier").apply()
         val body = JSONObject().put("url", callback.toString()).put("state", state).put("codeVerifier", verifier)
         val login = JSONObject(http(Request.Builder().url("$base/api/oauth/callback").post(body.toString().toRequestBody(JSON)).build()))
-        immich.adoptSession(base, login)
+        immich.adoptSession(base, login, "passkey")
     }
 
     // ---------- joining with an invite (new person, not signed in yet) ----------
@@ -550,6 +550,16 @@ class Family private constructor(private val context: Context) {
     /** "Stop all outside shares": mine (the admin: every link of the family). Returns how many stopped. */
     fun stopAllLinks(): Int = JSONObject(api("POST", "/circles/shares/stop-all", JSONObject())).optInt("stopped")
 
+    /**
+     * The Privacy check's facts from the server (GET /family/privacy, read only): what is shared outside the
+     * family (mine; the admin: the family's), who is in the family, how the server is reached. Null when the
+     * server is older and doesn't have it (the screen then shows what this phone knows).
+     */
+    fun privacy(): app.bippic.app.PrivacyWords.Report? {
+        val text = try { api("GET", "/family/privacy") } catch (e: ImmichException) { if (e.code == 404) return null else throw e }
+        return privacyOf(JSONObject(text))
+    }
+
     fun approve(id: Long) { api("POST", "/family/requests/$id/approve", JSONObject()) }
     fun refuse(id: Long) { api("POST", "/family/requests/$id/refuse", JSONObject()) }
     fun setRole(memberId: String, role: String) { api("PUT", "/family/members/$memberId", JSONObject().put("role", role)) }
@@ -584,6 +594,30 @@ class Family private constructor(private val context: Context) {
         // Enforces a pinned certificate for a "Home Wi-Fi only" server ([HomePin]).
         private val client = HomePin.secure(OkHttpClient.Builder()).connectionSpecs(listOf(ConnectionSpec.MODERN_TLS))
             .connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
+
+        /** GET /family/privacy's answer, read leniently (missing parts: not told). */
+        fun privacyOf(r: JSONObject): app.bippic.app.PrivacyWords.Report {
+            fun JSONObject.longOrNull(k: String): Long? = if (isNull(k) || !has(k)) null else optLong(k)
+            fun JSONObject.intOrNull(k: String): Int? = if (isNull(k) || !has(k)) null else optInt(k)
+            fun JSONArray?.strings(): List<String> = (0 until (this?.length() ?: 0)).map { this!!.optString(it) }
+            val p = r.optJSONObject("people") ?: JSONObject()
+            val s = r.optJSONObject("server") ?: JSONObject()
+            val o = r.optJSONObject("outside")
+            val outside = o?.let {
+                val l = it.optJSONObject("links") ?: JSONObject()
+                val f = it.optJSONObject("friends") ?: JSONObject()
+                app.bippic.app.PrivacyWords.Outside(it.optString("scope") == "family", l.optInt("live"),
+                    l.longOrNull("soonest_end"), l.longOrNull("last_opened_at"), f.optInt("live"), f.optBoolean("everyone"),
+                    f.optJSONArray("to").strings(), f.longOrNull("soonest_end"), f.longOrNull("last_seen_at"))
+            }
+            return app.bippic.app.PrivacyWords.Report(r.optString("role", "adult"), r.optBoolean("circles"),
+                app.bippic.app.PrivacyWords.People(p.optInt("members"), p.optJSONArray("admins").strings(),
+                    p.optInt("adults"), p.optInt("kids"), p.intOrNull("friends"), p.intOrNull("pending"), p.intOrNull("kid_phones"),
+                    p.optJSONArray("frames")?.strings()),
+                app.bippic.app.PrivacyWords.Server(s.optString("access", "domain"), s.optBoolean("outside_links"),
+                    s.optBoolean("pinned")),
+                outside)
+        }
 
         private fun b64url(b: ByteArray) = Base64.encodeToString(b, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
 

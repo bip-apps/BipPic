@@ -32,6 +32,8 @@ class Immich private constructor(private val context: Context) {
     val signedIn: Boolean get() = vault.get("immich_key") != null && prefs.getString("user_id", null) != null
     val userName: String get() = prefs.getString("user_name", "") ?: ""
     val userId: String get() = prefs.getString("user_id", "") ?: ""
+    /** How this phone signed in (for the Privacy check): passkey | password | qr; "" if before BipPic noted it. */
+    val signInMethod: String get() = prefs.getString("sign_in", "") ?: ""
 
     /** Addresses to try, in order. Editable in Settings. */
     var tailscaleUrl: String
@@ -70,14 +72,14 @@ class Immich private constructor(private val context: Context) {
     fun signIn(email: String, password: String) {
         val r = route(force = true) ?: throw ImmichException(0, "Can't reach your server. Check Tailscale or the internet.")
         val login = JSONObject(post(r.base, "/api/auth/login", JSONObject().put("email", email.trim()).put("password", password), auth = null))
-        adoptSession(r.base, login)
+        adoptSession(r.base, login, "password")
     }
 
     /**
      * Turns a fresh Immich session (password or passkey sign-in) into this phone's own API key with
      * only the permissions BipPic needs, then ends the session.
      */
-    fun adoptSession(base: String, login: JSONObject) {
+    fun adoptSession(base: String, login: JSONObject, method: String) {
         val token = login.getString("accessToken")
         val device = android.os.Build.MODEL
         val key = JSONObject(post(base, "/api/api-keys", JSONObject()
@@ -85,7 +87,7 @@ class Immich private constructor(private val context: Context) {
             .put("permissions", JSONArray(PERMISSIONS)), auth = "Bearer" to token))
         vault.put("immich_key", key.getString("secret").toByteArray())
         prefs.edit().putString("user_id", login.getString("userId")).putString("user_name", login.getString("name"))
-            .putString("user_email", login.getString("userEmail")).apply()
+            .putString("user_email", login.getString("userEmail")).putString("sign_in", method).apply()
         runCatching { post(base, "/api/auth/logout", JSONObject(), auth = "Bearer" to token) }   // end the sign-in session
     }
 
@@ -95,13 +97,13 @@ class Immich private constructor(private val context: Context) {
      */
     fun adoptKey(key: String, userId: String, name: String) {
         vault.put("immich_key", key.toByteArray())
-        prefs.edit().putString("user_id", userId).putString("user_name", name).putString("user_email", "").apply()
+        prefs.edit().putString("user_id", userId).putString("user_name", name).putString("user_email", "").putString("sign_in", "qr").apply()
         route = null
     }
 
     fun signOut() {
         vault.remove("immich_key")
-        prefs.edit().remove("user_id").remove("user_name").remove("user_email").apply()
+        prefs.edit().remove("user_id").remove("user_name").remove("user_email").remove("sign_in").apply()
     }
 
     private fun apiKey(): String = vault.get("immich_key")?.toString(Charsets.UTF_8) ?: throw ImmichException(401, "Not signed in")

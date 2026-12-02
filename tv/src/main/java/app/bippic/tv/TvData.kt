@@ -136,6 +136,11 @@ class TvStore(private val context: Context) {
         get() = prefs.getString("name", "TV")!!
         set(v) { prefs.edit().putString("name", v).apply() }
 
+    /** Linked as a photo frame (Family > Photo frames on a phone): [token] is then a frame-only key (FrameMode). */
+    var frame: Boolean
+        get() = prefs.getBoolean("frame", false)
+        set(v) { prefs.edit().putBoolean("frame", v).apply() }
+
     var token: String?
         get() = prefs.getString("token", null)?.let { runCatching { decrypt(it) }.getOrNull() }
         set(v) { prefs.edit().apply { if (v == null) remove("token") else putString("token", encrypt(v)) }.apply() }

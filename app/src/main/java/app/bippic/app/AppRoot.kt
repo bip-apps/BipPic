@@ -82,6 +82,10 @@ sealed interface Overlay {
     data object Map : Overlay
     data object Vault : Overlay
     data object Tour : Overlay
+    /** "Where do I stand?": the Privacy check (Settings, the Family tab, Shared outside the family). */
+    data object Privacy : Overlay
+    /** Family > Photo frames ("Grandparents mode"): the family's TVs and tablets that show photos by themselves. */
+    data object Frames : Overlay
 }
 
 @Composable
@@ -90,26 +94,33 @@ fun AppRoot(activity: MainActivity) {
     var signedIn by remember { mutableStateOf(immich.signedIn) }
     // A friend (circles, public build): no family account, only "Shared with you" (FriendHome).
     var friend by remember { mutableStateOf(app.bippic.BuildConfig.CIRCLES && Family.get(activity).isFriend) }
+    // A photo frame ("Grandparents mode", both builds): this tablet only shows the family's photos (FrameHome).
+    var frame by remember { mutableStateOf(app.bippic.immich.Frames.isFrame(activity)) }
     // Bumped when a connect link set the server: the sign-in screen starts again with it.
     var connectTick by remember { mutableIntStateOf(0) }
     // First-use tour: a fresh start only (not signed in, no join waiting, not opened by a link).
     var showTour by remember {
         mutableStateOf(FirstRun.decide(activity,
-            alreadySetUp = immich.signedIn || Family.get(activity).pendingJoin || Family.get(activity).isFriend,
+            alreadySetUp = immich.signedIn || Family.get(activity).pendingJoin || Family.get(activity).isFriend ||
+                app.bippic.immich.Frames.isFrame(activity),
             openedByLink = activity.join.value != null || activity.connect.value != null ||
                 activity.oauthCallback.value != null || activity.connectError.value != null))
     }
     androidx.compose.material3.MaterialTheme(colorScheme = BipColors, typography = BipType) {
         Surface(Modifier.fillMaxSize(), color = Palette.ground) {
-            if (showTour) TourScreen { FirstRun.markSeen(activity); showTour = false }
+            if (frame) FrameHome { frame = false; connectTick++ }
+            else if (showTour) TourScreen { FirstRun.markSeen(activity); showTour = false }
             else if (friend && !signedIn) FriendHome { friend = false; connectTick++ }
-            else if (!signedIn) androidx.compose.runtime.key(connectTick) { SignInScreen(activity, immich, onFriend = { friend = true }) {
+            else if (!signedIn) androidx.compose.runtime.key(connectTick) { SignInScreen(activity, immich, onFriend = { friend = true },
+                onFrame = { FirstRun.markSeen(activity); frame = true }) {
                 // The first sign-in on this phone asks "Back up this phone?" (FirstBackupChoice) before backing up.
                 app.bippic.backup.Status.signedIn(activity); signedIn = true
             } }
             else Main(activity) { signedIn = false }
-            ConnectDialog(activity, immich, signedIn || friend) { connectTick++ }
-            JoinDialog(activity, immich, signedIn || friend) { connectTick++ }
+            if (!frame) {
+                ConnectDialog(activity, immich, signedIn || friend) { connectTick++ }
+                JoinDialog(activity, immich, signedIn || friend) { connectTick++ }
+            }
         }
     }
 }
@@ -245,7 +256,7 @@ private fun TypeACode(busy: Boolean, onJoin: (JoinLink.Join) -> Unit, onError: (
 }
 
 @Composable
-private fun SignInScreen(activity: MainActivity, immich: Immich, onFriend: () -> Unit = {}, onDone: () -> Unit) {
+private fun SignInScreen(activity: MainActivity, immich: Immich, onFriend: () -> Unit = {}, onFrame: () -> Unit = {}, onDone: () -> Unit) {
     val family = remember { Family.get(activity) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -280,7 +291,15 @@ private fun SignInScreen(activity: MainActivity, immich: Immich, onFriend: () ->
     // Scanned with "Join with an invite" but it's the server's own address (the admin page's
     // "or scan this code"): offer to sign in there instead of a dead end.
     var scannedServer by remember { mutableStateOf<String?>(null) }
+    // A photo frame's code ("This tablet is a photo frame", or scanned as an invite by mistake): asks first.
+    var frameLink by remember { mutableStateOf<FrameLogic.Link?>(null) }
+    fun scannedFrame(text: String) {
+        val l = FrameLogic.parseLink(text)
+        if (l == null) error = "That's not a photo frame code. On a family member's phone: Family > Photo frames > Add a photo frame."
+        else { error = null; frameLink = l }
+    }
     fun scannedInvite(text: String) {
+        FrameLogic.parseLink(text)?.let { frameLink = it; return }
         family.parseInvite(text)?.let { activity.join.value = it; return }
         val a = JoinLink.serverAddress(text)
         when {
@@ -306,6 +325,22 @@ private fun SignInScreen(activity: MainActivity, immich: Immich, onFriend: () ->
             internet = url
         }
         hasAddress = true
+    }
+    frameLink?.let { l ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { frameLink = null },
+            title = { Text("Make this tablet a photo frame?") },
+            text = { Text("It will show your family's photos by themselves, full screen, with a big heart to send. " +
+                "No sign-in, nothing to set up here: what it shows and its night hours are chosen on the phone that made " +
+                "this code. It can't upload or open anything else.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    frameLink = null
+                    run { withContext(Dispatchers.IO) { app.bippic.immich.Frames.become(activity, l) }; onFrame() }
+                }) { Text("Yes, a photo frame") }
+            },
+            dismissButton = { TextButton(onClick = { frameLink = null }) { Text("Cancel") } },
+        )
     }
     scannedServer?.let { url ->
         androidx.compose.material3.AlertDialog(
@@ -427,6 +462,7 @@ private fun SignInScreen(activity: MainActivity, immich: Immich, onFriend: () ->
                     activity.scan({ text -> scannedInvite(text) }, "Scan the invite QR code")
                 }) { Text("Join with an invite") }
                 TypeACode(busy, onJoin = { activity.join.value = it }, onError = { error = it })
+                FrameButton(busy) { activity.scan({ text -> scannedFrame(text) }, "Scan the photo frame's code") }
                 var address by remember { mutableStateOf("") }
                 OutlinedTextField(address, { address = it.trim() }, label = { Text("Server address") },
                     placeholder = { Text("photos.example.org") }, singleLine = true,
@@ -446,6 +482,7 @@ private fun SignInScreen(activity: MainActivity, immich: Immich, onFriend: () ->
                     activity.scan({ text -> scannedInvite(text) }, "Scan the invite QR code")
                 }) { Text("Join with an invite") }
                 TypeACode(busy, onJoin = { activity.join.value = it }, onError = { error = it })
+                FrameButton(busy) { activity.scan({ text -> scannedFrame(text) }, "Scan the photo frame's code") }
                 TextButton(onClick = { showPassword = !showPassword }) { Text(if (showPassword) "Hide password sign-in" else "Use a password instead") }
                 if (showPassword) {
                     OutlinedTextField(email, { email = it }, label = { Text("Email") }, singleLine = true,
@@ -475,6 +512,12 @@ private fun SignInScreen(activity: MainActivity, immich: Immich, onFriend: () ->
         }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     }
+}
+
+/** "This tablet is a photo frame": a tablet (an old one is fine) shows the family's photos, set up from a phone. */
+@Composable
+private fun FrameButton(busy: Boolean, onScan: () -> Unit) {
+    TextButton(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = onScan) { Text("This tablet is a photo frame") }
 }
 
 @Composable
@@ -700,12 +743,18 @@ private fun Main(activity: MainActivity, onSignedOut: () -> Unit) {
             is Overlay.Slideshow -> Slideshow(top.items, top.index, onClose = pop)
             is Overlay.Results -> ResultsScreen(top, onOpen = { list, i -> push(Overlay.Viewer(list, i)) }, onBack = pop)
             Overlay.Settings -> AppSettings(activity, onBack = pop, freeUp = { approved -> scope.launch { removeApproved(approved) } },
-                onSignedOut = onSignedOut, onFamily = { push(Overlay.Family) }, onTour = { push(Overlay.Tour) })
+                onSignedOut = onSignedOut, onFamily = { push(Overlay.Family) }, onTour = { push(Overlay.Tour) },
+                onPrivacy = { push(Overlay.Privacy) })
             Overlay.Family -> FamilyScreen(onBack = pop)
+            Overlay.Frames -> FramesScreen(activity, onBack = pop)
             Overlay.People -> PeopleScreen(onBack = pop, push = push)
             Overlay.Map -> MapScreen(onBack = pop, push = push)
             Overlay.Vault -> VaultRoot(activity, onClose = pop)
             Overlay.Tour -> TourScreen(onDone = pop)
+            // Its backup action goes back to Settings when it was opened from there, else opens Settings.
+            Overlay.Privacy -> PrivacyCheckScreen(onBack = pop, onFamily = { push(Overlay.Family) }, onFrames = { push(Overlay.Frames) }, onSettings = {
+                if (overlays.dropLast(1).lastOrNull() == Overlay.Settings) pop() else push(Overlay.Settings)
+            })
         }
         return
     }
