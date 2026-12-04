@@ -1,0 +1,17 @@
+{
+  "name": "BipPic",
+  "short_name": "BipPic",
+  "description": "Your family's photos, on your family's own server.",
+  "id": "/web/",
+  "start_url": "/web/",
+  "scope": "/web/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0B0F14",
+  "theme_color": "#0B0F14",
+  "icons": [
+    {"src": "/web/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "/web/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+    {"src": "/web/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ]
+}

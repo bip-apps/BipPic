@@ -113,7 +113,11 @@ computer asks for your fingerprint / face / PIN). Use **the same email** as your
    https://photos.example.org/user-settings
    app.immich:///oauth-callback
    bippic://oauth-callback
+   https://photos.example.org/web/auth/callback
    ```
+
+   (The last one is for BipPic's **web viewer**, so relatives with an iPhone or a computer can sign in with their
+   passkey in the browser.)
 
    Copy the **Client ID** and **Client secret**.
 2. In Immich (as admin): **Administration → Settings → Authentication Settings → OAuth**:
@@ -164,9 +168,11 @@ Check: sign out of Immich and sign in again with **"Sign in with passkey"**.
 
    | Hostname | Path | Service |
    |---|---|---|
-   | `photos.example.org` | `^/(join|family|circles|friends|s)(/.*)?$` | `http://bippic:8790` |
+   | `photos.example.org` | `^/(join|family|circles|friends|s|web)(/.*)?$` | `http://bippic:8790` |
 
-Check: `https://photos.example.org/family/get` shows the BipPic download page.
+Check: `https://photos.example.org/family/get` shows the BipPic download page, and `https://photos.example.org/web/`
+shows the web viewer's sign-in. (Set up before this version? Add `|web` to the path and the callback URL of
+step 6.)
 
 ## Step 8 — The apps
 
@@ -182,6 +188,16 @@ Check: `https://photos.example.org/family/get` shows the BipPic download page.
    shows a QR code: on your phone, BipPic → **Settings → Link a TV**, and scan it.
 
 That's it. Photos back up from the phones automatically, and the TV shows your family's memories.
+
+**No Android? The web viewer.** Relatives with an iPhone (or any computer) open `https://photos.example.org/web/`
+in Safari and sign in with their passkey (Face ID / Touch ID); in Safari, **Share → Add to Home Screen** makes it
+an app icon. It is read only: the family timeline, albums, the weekly digest, On this day, and a photo viewer
+(swipe, pinch to zoom). Each person sees exactly what their own account may see (kids: the kid view; friends: only
+what's shared with them). New people: the invite page has **No Android? Open the web viewer**, which joins in the
+browser. Photos stream through your BipPic server: the browser never gets your Immich address or any key, only a
+sign-in cookie. **Settings → Privacy check** in the app shows how many browsers are signed in, with **Sign out
+all**. On a "Home Wi-Fi only" server it signs in with the password instead (Safari will warn about the home
+certificate: Tailscale or your own domain is smoother).
 
 **Sharing outside the family.** Select photos (or open an album) → **Share** → **Others**: choose how long the link
 works (1, 7 or 30 days), and maybe a PIN or how many times it can be opened. Your server makes copies for it:
@@ -233,6 +249,8 @@ Your photos are only as safe as your backups. Back up, ideally every night and t
 | "Sign in with passkey" fails | Step 6: the four callback URLs, and the Issuer URL is exactly `https://auth.example.org`. |
 | BipPic can't create a family member, or the TV has no People row | Step 7: the Immich key has all eight permissions. |
 | `/family/get` shows Immich instead of BipPic | Step 7.4: the BipPic hostname with the path must be **above** the Immich one. |
+| Web viewer: Pocket ID says the callback URL is invalid | Step 6: add `https://photos.example.org/web/auth/callback` to the Immich client. |
+| `/web/` shows Immich | Step 7.4: the path must include `web`. |
 | Logs | `docker logs bippic --tail=50`, `docker logs pocket-id --tail=50` |
 
 ## Privacy

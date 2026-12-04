@@ -122,7 +122,9 @@ class TvService:
             db.conn.executescript(SCHEMA)
             # Where each photo was taken (for the TV's maps), added 2026-11-25.
             have = {r[1] for r in db.conn.execute("PRAGMA table_info(tv_assets)").fetchall()}
-            for col, kind in (("lat", "REAL"), ("lon", "REAL"), ("country", "TEXT"), ("geo", "INTEGER NOT NULL DEFAULT 0")):
+            # A video's length in seconds (for BipPlay's "Our videos"), added 2026-12-02; 0 = unknown.
+            for col, kind in (("lat", "REAL"), ("lon", "REAL"), ("country", "TEXT"), ("geo", "INTEGER NOT NULL DEFAULT 0"),
+                              ("dur", "INTEGER")):
                 if col not in have:
                     db.conn.execute(f"ALTER TABLE tv_assets ADD COLUMN {col} {kind}")
             db.conn.commit()
@@ -140,6 +142,9 @@ class TvService:
         self._faces: dict[str, tuple[str, bytes]] = {}   # person id -> (photo it was cut from, JPEG)
         self.people_min = 8                      # a person gets a tile with at least this many TV photos
         self.people_max = 12
+        # The weekly digest's highlights (digest.py sets it): the TV's "This week" row. Given the allowed set,
+        # returns ids from it only.
+        self.week_pick = None
 
     def invalidate(self) -> None:
         """Something changed what the TV may show (hide, unhide, a new index)."""
@@ -283,7 +288,8 @@ class TvService:
         self._faces.clear()
 
     def _details(self, batch: int = 400) -> None:
-        rows = self.db.r.execute("SELECT id FROM tv_assets WHERE filename IS NULL OR geo = 0 LIMIT ?", (batch,)).fetchall()
+        rows = self.db.r.execute("SELECT id FROM tv_assets WHERE filename IS NULL OR geo = 0 OR (video = 1 AND dur IS NULL) "
+                                 "LIMIT ?", (batch,)).fetchall()
         for row in rows:
             r = self.immich("GET", f"/api/assets/{row['id']}")
             if r.status_code != 200:
@@ -294,10 +300,10 @@ class TvService:
             ok = isinstance(lat, (int, float)) and isinstance(lon, (int, float)) and (lat or lon)
             with self.db.tx() as c:
                 c.execute("UPDATE tv_assets SET filename = ?, mime = ?, make = ?, dup = ?, size = ?, lat = ?, lon = ?, "
-                          "country = ?, geo = 1 WHERE id = ?",
+                          "country = ?, geo = 1, dur = ? WHERE id = ?",
                           (a.get("originalFileName") or "", a.get("originalMimeType") or "", exif.get("make") or "",
                            a.get("duplicateId"), exif.get("fileSizeInByte") or 0, float(lat) if ok else None,
-                           float(lon) if ok else None, exif.get("country") or None, row["id"]))
+                           float(lon) if ok else None, exif.get("country") or None, _seconds(a.get("duration")), row["id"]))
 
     def _documents(self) -> None:
         """Documents/receipts/IDs found by Immich's own smart search (the top matches only)."""
@@ -444,6 +450,16 @@ class TvService:
         if on_day:
             sections.append({"title": "On this day", "kind": "memory", "items": [item(r) for r in on_day[:200]]})
         sections.append({"title": "Recent", "kind": "row", "items": [item(r) for r in rows[:120]]})
+        # This week: the weekly digest's best photos of the last 7 days (only what the TV may show).
+        if self.week_pick is not None:
+            try:
+                by_id = {r["id"]: r for r in rows}
+                week = [by_id[i] for i in self.week_pick(ok) if i in by_id]
+            except Exception:
+                log.warning("could not pick this week's photos", exc_info=True)
+                week = []
+            if len(week) >= 3:
+                sections.append({"title": "This week", "kind": "week", "items": [item(r) for r in week]})
         # Favourites: only those the TV may show (rows already are), the newest first.
         favs = [r for r in rows if r["id"] in self._favorites]
         if favs:
@@ -543,6 +559,15 @@ def _saver_order(memory: list[dict], pool: list[dict], limit: int = 400) -> list
         if i["id"] not in seen:
             seen.add(i["id"]); out.append(i)
     return out[:limit]
+
+
+def _seconds(duration) -> int:
+    """Immich's "H:MM:SS.mmm" (a video's length) in whole seconds; 0 when unknown (photos: "0:00:00.00000")."""
+    try:
+        h, m, sec = str(duration or "").split(":")
+        return max(0, int(round(int(h) * 3600 + int(m) * 60 + float(sec))))
+    except (ValueError, TypeError):
+        return 0
 
 
 def _ts(s: str) -> int:

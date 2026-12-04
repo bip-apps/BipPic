@@ -15,6 +15,8 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import app.bippic.MainActivity
+import app.bippic.app.DigestWords
+import app.bippic.immich.Digest
 import app.bippic.immich.Family
 import app.bippic.immich.Immich
 import app.bippic.immich.Updater
@@ -34,6 +36,7 @@ object Notify {
     const val UPDATES = "updates"
     const val BACKUP = "backup_done"
     const val SENT = "sent"
+    const val DIGEST = "weekly_digest"
 
     /** Where a tap leads (read by MainActivity). */
     const val EXTRA_OPEN = "open"
@@ -50,6 +53,8 @@ object Notify {
                 .apply { description = "New photos backed up, or something needs you" },
             NotificationChannel(SENT, "Sent", NotificationManager.IMPORTANCE_LOW)
                 .apply { description = "Confirmation when you send photos to family" },
+            NotificationChannel(DIGEST, "Weekly family digest", NotificationManager.IMPORTANCE_LOW)
+                .apply { description = "On Sunday evening: this week in your family, made on your own server" },
         ).forEach(nm::createNotificationChannel)
     }
 
@@ -130,6 +135,21 @@ object Notify {
                 if (prefs.getLong("update", 0) != u.versionCode) {
                     show(context, UPDATES, 4242, "A new BipPic is ready", "Tap to update (from your family server).", open = "update")
                     prefs.edit().putLong("update", u.versionCode).apply()
+                }
+            }
+        }
+        // 4. The weekly family digest: one gentle note on Sunday evening (this phone's time), if it's on
+        //    (Settings > Weekly family digest; on for adults by default) and the week had new photos.
+        runCatching {
+            val cal = java.util.Calendar.getInstance()
+            val isoDay = (cal.get(java.util.Calendar.DAY_OF_WEEK) + 5) % 7 + 1          // Sunday (1) -> 7, Monday (2) -> 1
+            if (DigestWords.timeToAsk(Digest.noteOn(context), isoDay, cal.get(java.util.Calendar.HOUR_OF_DAY),
+                    System.currentTimeMillis(), Digest.lastNoted(context))) {
+                Digest.week(context)?.let { d ->
+                    if (d.to > Digest.lastNoted(context)) {
+                        DigestWords.notification(d)?.let { (title, text) -> show(context, DIGEST, 4343, title, text, open = "digest") }
+                        Digest.setLastNoted(context, d.to)
+                    }
                 }
             }
         }

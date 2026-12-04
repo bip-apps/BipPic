@@ -25,11 +25,13 @@ from pydantic import BaseModel, Field
 from .db import Database, now
 from .family import FamilyConfig, family_router, tls_fingerprint
 from .bipplay_invite import BipPlay, bipplay_router
+from .family_videos import family_videos_router
 from .public_get import public_get_router
 from .circles import circles_enabled
 from .share_gateway import share_router
 from .friends import friends_router
 from .privacy import privacy_router
+from .web import WebMiddleware, web_router
 from .maps import MapMaker
 
 VERSION = (Path(__file__).parent / "VERSION").read_text().strip()
@@ -147,6 +149,9 @@ def create_app(data_dir: Path, admin_token: str, family: Optional[FamilyConfig] 
 
     app = FastAPI(title="BipPic", version=VERSION, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.db = db
+    # The web viewer's headers and its forwarding to allowed routes (web.py); the service is set up below.
+    web_ref: list = []
+    app.add_middleware(WebMiddleware, service_ref=web_ref)
     if bipplay is not None:
         videos = bipplay if isinstance(bipplay, BipPlay) else BipPlay(*bipplay)
         if len(videos.token) < 32:
@@ -160,6 +165,11 @@ def create_app(data_dir: Path, admin_token: str, family: Optional[FamilyConfig] 
         fam = family_router(db, family)
         app.include_router(fam)
         app.state.tv = fam.tv_service
+        app.state.digest = fam.digest_service
+        if bipplay is not None:
+            # "Our videos" in BipPlay: the family TV set's videos, for BipPlay's server only (private
+            # network + the shared token; refused through any proxy, see family_videos.py).
+            app.include_router(family_videos_router(fam.tv_service, videos.token))
         if family.circles:
             # Circles (public apps): links for people outside the family, /circles and /s/<token>.
             shares = share_router(db, family, fam.member_dep, data_dir / "shares", background=family.circles_background)
@@ -173,6 +183,11 @@ def create_app(data_dir: Path, admin_token: str, family: Optional[FamilyConfig] 
             app.state.friends = friends
         # Privacy check (both builds): one read-only summary of "where do I stand?" (privacy.py).
         app.include_router(privacy_router(db, family, fam.member_dep))
+        # The web viewer (both builds): /web, for relatives with no Android phone (web.py). Family data only.
+        web = web_router(db, family, fam.web_hooks, admin_token)
+        app.include_router(web)
+        app.state.web = web.web_service
+        web_ref.append(web.web_service)
 
     def object_path(oid: str) -> Path:
         return objects_dir / oid[:2] / oid

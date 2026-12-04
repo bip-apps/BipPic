@@ -551,6 +551,7 @@ private fun HomeScreen(store: TvStore, mem: HomeMemory, onOpen: Opener, onCollec
     val memory = list.firstOrNull { it.kind == "memory" }
     val recent = list.firstOrNull { it.kind == "row" }
     val favorites = list.firstOrNull { it.kind == "favorites" }
+    val week = list.firstOrNull { it.kind == "week" }        // the weekly digest's best photos (family server)
     LaunchedEffect(recent?.photos?.firstOrNull()?.id) {
         val r = recent ?: return@LaunchedEffect
         delay(1_500)
@@ -641,6 +642,9 @@ private fun HomeScreen(store: TvStore, mem: HomeMemory, onOpen: Opener, onCollec
                 } }
                 recent?.let { r -> item(key = "recent") {
                     PhotoRow(api, "Recent", "recent", r, mem, onFocus = { spot = spotOf("Recent", it) }, onOpen = onOpen, onMore = { onCollection(r) })
+                } }
+                week?.let { w -> item(key = "week") {
+                    PhotoRow(api, "This week", "week", w, mem, onFocus = { spot = spotOf("This week", it) }, onOpen = onOpen, onMore = { onCollection(w) })
                 } }
                 favorites?.let { f -> item(key = "favorites") {
                     PhotoRow(api, "Favorites", "favorites", f, mem, onFocus = { spot = spotOf("Favorites", it) }, onOpen = onOpen, onMore = { onCollection(f) })
@@ -821,7 +825,7 @@ private fun CollectionScreen(store: TvStore, section: Section, mem: CollectionMe
     }
     val label = when (section.kind) {
         "trip" -> "TRIP"; "year" -> "THE BEST OF THE YEAR"; "memory" -> "ON THIS DAY"; "place" -> "PLACE"
-        "person" -> "PEOPLE"; "favorites" -> "FAVORITES"; else -> "RECENT"
+        "person" -> "PEOPLE"; "favorites" -> "FAVORITES"; "week" -> "THIS WEEK IN OUR FAMILY"; else -> "RECENT"
     }
     Box(Modifier.fillMaxSize()) {
         Backdrop(api, spot ?: cover(section))

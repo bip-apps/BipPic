@@ -82,6 +82,9 @@ fun FamilyTab(push: (Overlay) -> Unit, waitingApproval: Int) {
             modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp).fillMaxWidth().clip(Gold.medium)
                 .background(Palette.amber).clickable { push(Overlay.Family) }.padding(horizontal = 14.dp, vertical = 10.dp))
 
+        // This week in our family: the weekly digest, made on the family server (hidden when it has none).
+        DigestCard(onOpen = { push(Overlay.Digest) }, modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp))
+
         // 1. Bring people in.
         Column(Modifier.padding(horizontal = 18.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (!family.isKid) Button(onClick = { inviting = true }, modifier = Modifier.fillMaxWidth()) {

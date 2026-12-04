@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.text.format.Formatter
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
@@ -12,12 +13,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoDelete
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Lock
@@ -34,6 +37,7 @@ import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.SignalCellularAlt
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -71,6 +75,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -125,20 +130,31 @@ fun AppSettings(activity: MainActivity, onBack: () -> Unit, freeUp: (List<app.bi
 
     val family = remember { app.bippic.immich.Family.get(activity) }
     var showAdvanced by remember { mutableStateOf(false) }
+    var digestNote by remember { mutableStateOf(app.bippic.immich.Digest.noteOn(activity)) }
     var explainDelete by remember { mutableStateOf(false) }
     var showFreeUp by remember { mutableStateOf(false) }
     if (showFreeUp) FreeUpSpaceScreen(activity, onClose = { showFreeUp = false; tick++ }) { approved -> freeUp(approved) }
     var showOutside by remember { mutableStateOf(false) }
+    var showWeb by remember { mutableStateOf(false) }
+    if (showWeb) WebViewerDialog(family.webViewerUrl, onDone = { showWeb = false })
     if (showOutside) SharedOutsideScreen(onClose = { showOutside = false }, onPrivacy = { showOutside = false; onPrivacy() })
+
+    val (n, bytes) = candidates
+    val (used, reasons) = offline
+    var pageName by rememberSaveable { mutableStateOf<String?>(null) }
+    val page = pageName?.let { n -> SettingsPage.entries.firstOrNull { it.name == n } }
+    BackHandler(enabled = page != null) { pageName = null }
+    var query by rememberSaveable { mutableStateOf("") }
 
     Column(Modifier.fillMaxSize().background(Palette.ground).statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(start = Gold.s2, top = Gold.s2, end = Gold.s4, bottom = Gold.s2),
             verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
-            Text("Settings", style = MaterialTheme.typography.headlineMedium)
+            IconButton(onClick = { if (page != null) pageName = null else onBack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+            Text(page?.title ?: "Settings", style = MaterialTheme.typography.headlineMedium)
         }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-
+      when (page) {
+      null -> {
         // ---- "where do I stand?" first: the Privacy check, with its one-line answer
         PrivacyCheckLine(onPrivacy, Modifier.padding(horizontal = Gold.s4, vertical = Gold.s2))
 
@@ -170,8 +186,6 @@ fun AppSettings(activity: MainActivity, onBack: () -> Unit, freeUp: (List<app.bi
         }
 
         // ---- three numbers at a glance
-        val (n, bytes) = candidates
-        val (used, reasons) = offline
         Row(Modifier.padding(horizontal = Gold.s4, vertical = Gold.s2).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Gold.s3)) {
             Glance(Icons.Default.CloudDone, when {
                 progress.running && progress.pending > 0 -> "${progress.pending} left"
@@ -184,25 +198,57 @@ fun AppSettings(activity: MainActivity, onBack: () -> Unit, freeUp: (List<app.bi
             Glance(Icons.Default.OfflineBolt, Formatter.formatShortFileSize(activity, used), "Ready offline", Palette.amber, Modifier.weight(1f))
         }
 
-        Group("Family") {
-            NavRow(Icons.Default.Groups, Palette.blue, "Family", if (family.isAdmin) "Members, invites, approvals" else "Members and invites", onClick = onFamily)
-            NavRow(Icons.Default.Tv, Color(0xFF3DFFD5), "Link a TV", tvMessage ?: "Scan the code shown on a TV") {
-                activity.scan({ text ->
-                    tvMessage = "Linking…"
-                    scope.launch {
-                        tvMessage = runCatching { withContext(Dispatchers.IO) { family.linkTv(text) } }
-                            .fold({ "Your photos are now on $it" }, { e ->
-                                if (e is app.bippic.immich.ImmichException && e.code == 403)
-                                    "Sign out and sign in again once, then link the TV (one more permission)."
-                                else e.message ?: "Couldn't link the TV" })
-                    }
-                }, "Scan the code shown on the TV")
+        // ---- find a setting by name ("backup", "TV", "web")
+        OutlinedTextField(query, { query = it.take(40) }, singleLine = true,
+            placeholder = { Text("Search settings (backup, TV, web, space…)") },
+            leadingIcon = { Icon(Icons.Default.Search, null) },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = Gold.s4, vertical = Gold.s2))
+        val found = searchSettings(query, family.isKid)
+        if (query.isNotBlank()) Group("Found") {
+            if (found.isEmpty()) Text("Nothing called \"$query\". Try another word, or open a page below.",
+                style = MaterialTheme.typography.bodyMedium, color = Palette.muted, modifier = Modifier.padding(Gold.s4))
+            found.forEach { e ->
+                NavRow(e.page.icon, e.page.tint, e.label, "In ${e.page.title}") { query = ""; pageName = e.page.name }
             }
+        }
+
+        Group("Settings") {
+            SettingsPage.entries.forEach { p ->
+                val sub = when (p) {
+                    SettingsPage.PRIVACY -> "Privacy check, other devices, sign out"
+                    SettingsPage.BACKUP -> when {
+                        !backup.auto -> "Automatic backup is off"
+                        progress.error != null -> "Paused: ${progress.error}"
+                        progress.pending > 0 -> "${progress.pending} waiting"
+                        else -> "On · everything chosen is safe"
+                    }
+                    SettingsPage.FAMILY -> if (family.isAdmin) "Members, invites, TV, weekly digest" else "Members, TV, weekly digest"
+                    SettingsPage.SPACE -> if (n > 0) "${Formatter.formatShortFileSize(activity, bytes)} can be freed" else "Free up space, smart download"
+                    SettingsPage.CONNECTION -> "Notifications, server addresses"
+                    SettingsPage.HELP -> "Tour, version ${BuildConfigInfo.versionName(activity)}"
+                }
+                NavRow(p.icon, p.tint, p.title, sub) { pageName = p.name }
+            }
+        }
+        Text("BipPic ${BuildConfigInfo.versionName(activity)}  ·  your photos live on your family server",
+            style = MaterialTheme.typography.labelMedium, color = Palette.muted, textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth().padding(Gold.s5))
+      }
+      SettingsPage.PRIVACY -> {
+        Group("Privacy") {
+            NavRow(Icons.Default.Shield, Palette.green, "Privacy check", "What is shared outside the family, with whom, until when; signed-in browsers", onClick = onPrivacy)
+            // The web viewer (/web): the family's photos on an iPhone or a computer, read only, each with their own passkey.
+            NavRow(Icons.Default.Devices, Palette.blue, "Open on another device: web viewer",
+                "For an iPhone or a computer: a link and a QR code") { showWeb = true }
             // Circles (public build): the links made for people outside the family, to see and stop.
             if (app.bippic.BuildConfig.CIRCLES && !family.isKid)
                 NavRow(Icons.Default.Public, Palette.amber, "Shared outside the family", "Links: views, when they end, Stop") { showOutside = true }
         }
-
+        Group("This phone") {
+            NavRow(Icons.AutoMirrored.Filled.Logout, Color(0xFFFF8A80), "Sign out of this phone", null, danger = true) { confirmSignOut = true }
+        }
+      }
+      SettingsPage.BACKUP -> {
         Group("Backup", footer = "$BACKUP_KEEPS Videos over 95 MB wait for the private link (the internet path can't take them).") {
             ToggleRow(Icons.Default.Sync, Palette.green, "Back up automatically",
                 if (backup.auto) "New photos from the chosen folders, by themselves" else "Off: nothing is sent until you tap Back up now",
@@ -245,8 +291,30 @@ fun AppSettings(activity: MainActivity, onBack: () -> Unit, freeUp: (List<app.bi
             }) { LibraryBackupWorker.runNow(activity, manual = true); tick++ }
         }
 
+      }
+      SettingsPage.FAMILY -> {
+        Group("Family") {
+            NavRow(Icons.Default.Groups, Palette.blue, "Family", if (family.isAdmin) "Members, invites, approvals" else "Members and invites", onClick = onFamily)
+            NavRow(Icons.Default.Tv, Color(0xFF3DFFD5), "Link a TV", tvMessage ?: "Scan the code shown on a TV") {
+                activity.scan({ text ->
+                    tvMessage = "Linking…"
+                    scope.launch {
+                        tvMessage = runCatching { withContext(Dispatchers.IO) { family.linkTv(text) } }
+                            .fold({ "Your photos are now on $it" }, { e ->
+                                if (e is app.bippic.immich.ImmichException && e.code == 403)
+                                    "Sign out and sign in again once, then link the TV (one more permission)."
+                                else e.message ?: "Couldn't link the TV" })
+                    }
+                }, "Scan the code shown on the TV")
+            }
+            ToggleRow(Icons.Default.AutoAwesome, Palette.amber, "Weekly family digest",
+                if (digestNote) "A gentle note on Sunday evening: this week in your family" else "Off: no Sunday note (the card stays on the Family tab)",
+                digestNote) { digestNote = it; app.bippic.immich.Digest.setNoteOn(activity, it) }
+        }
         Group("Family TV") { Box(Modifier.padding(Gold.s4)) { FamilyTvSettings() } }
 
+      }
+      SettingsPage.SPACE -> {
         Group("Phone space") {
             NavRow(Icons.Default.CleaningServices, Palette.blue, "Free up space on this phone",
                 if (n > 0) "${Formatter.formatShortFileSize(activity, bytes)} in $n items are safe on the server: review and choose"
@@ -269,7 +337,9 @@ fun AppSettings(activity: MainActivity, onBack: () -> Unit, freeUp: (List<app.bi
             }
         }
 
-        Group("This phone") {
+      }
+      SettingsPage.CONNECTION -> {
+        Group("Connection and notifications") {
             NavRow(Icons.Default.Notifications, Palette.amber, "Notifications", "Choose which ones you get") {
                 activity.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName))
             }
@@ -289,9 +359,9 @@ fun AppSettings(activity: MainActivity, onBack: () -> Unit, freeUp: (List<app.bi
             val pin = remember(tick) { (listOf(immich.tailscaleUrl) + immich.internetUrls).firstNotNullOfOrNull { HomePin.pinForUrl(it) } }
             if (pin != null) NavRow(Icons.Default.Lock, Palette.muted, "Connection: Home (pinned certificate)",
                 "Only this server's own certificate is trusted (${pin.take(16)}…). Tap to forget it") { confirmForgetPin = true }
-            NavRow(Icons.AutoMirrored.Filled.Logout, Color(0xFFFF8A80), "Sign out of this phone", null, danger = true) { confirmSignOut = true }
         }
-
+      }
+      SettingsPage.HELP -> {
         Group("Help") {
             NavRow(Icons.AutoMirrored.Filled.HelpOutline, Palette.blue, "Show the tour again", "Three short pages on how BipPic works",
                 onClick = onTour)
@@ -300,6 +370,8 @@ fun AppSettings(activity: MainActivity, onBack: () -> Unit, freeUp: (List<app.bi
         Text("BipPic ${BuildConfigInfo.versionName(activity)}  ·  your photos live on your family server",
             style = MaterialTheme.typography.labelMedium, color = Palette.muted, textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth().padding(Gold.s5))
+      }
+      }
         Spacer(Modifier.height(Gold.s6))
     }
     }
@@ -325,6 +397,55 @@ fun AppSettings(activity: MainActivity, onBack: () -> Unit, freeUp: (List<app.bi
         confirmButton = { TextButton(onClick = { confirmSignOut = false; immich.signOut(); onSignedOut() }) { Text("Sign out") } },
         dismissButton = { TextButton(onClick = { confirmSignOut = false }) { Text("Cancel") } },
     )
+}
+
+/**
+ * Settings pages (owner, 2026-12-04: "organize, make it easy"): a short list with what's set now, each opening a
+ * short page; the Privacy check stays on top; a search box finds any option by name.
+ */
+private enum class SettingsPage(val title: String, val icon: ImageVector, val tint: Color) {
+    PRIVACY("Privacy & security", Icons.Default.Shield, Palette.green),
+    BACKUP("Backup", Icons.Default.CloudDone, Palette.blue),
+    FAMILY("Family & TV", Icons.Default.Groups, Palette.amber),
+    SPACE("Phone space", Icons.Default.PhoneAndroid, Palette.blue),
+    CONNECTION("Connection & notifications", Icons.Default.Dns, Palette.muted),
+    HELP("Help & about", Icons.AutoMirrored.Filled.HelpOutline, Palette.blue),
+}
+
+private class SettingsEntry(val label: String, val words: String, val page: SettingsPage, val kids: Boolean = true)
+
+private val SETTINGS_INDEX = listOf(
+    SettingsEntry("Privacy check", "privacy shared outside who what until stop safe security", SettingsPage.PRIVACY),
+    SettingsEntry("Open on another device: web viewer", "web browser iphone computer pc link qr sign out browsers", SettingsPage.PRIVACY),
+    SettingsEntry("Shared outside the family", "share links friends others stop", SettingsPage.PRIVACY, kids = false),
+    SettingsEntry("Sign out of this phone", "sign out log out logout account", SettingsPage.PRIVACY),
+    SettingsEntry("Back up automatically", "backup auto upload sync", SettingsPage.BACKUP),
+    SettingsEntry("Folders to back up", "folders camera whatsapp screenshots", SettingsPage.BACKUP),
+    SettingsEntry("Back up videos", "videos", SettingsPage.BACKUP),
+    SettingsEntry("Only on Wi-Fi", "wifi mobile data", SettingsPage.BACKUP),
+    SettingsEntry("Only while charging", "battery charging", SettingsPage.BACKUP),
+    SettingsEntry("Back up now", "backup now upload", SettingsPage.BACKUP),
+    SettingsEntry("Family members and invites", "family members invite approve people", SettingsPage.FAMILY),
+    SettingsEntry("Link a TV", "tv television fire link scan", SettingsPage.FAMILY),
+    SettingsEntry("Family TV", "tv screensaver frame slideshow", SettingsPage.FAMILY),
+    SettingsEntry("Weekly family digest", "digest week sunday note", SettingsPage.FAMILY),
+    SettingsEntry("Free up space on this phone", "space storage free delete clean", SettingsPage.SPACE),
+    SettingsEntry("Smart download", "offline download ready memories", SettingsPage.SPACE),
+    SettingsEntry("Notifications", "notifications alerts", SettingsPage.CONNECTION),
+    SettingsEntry("Server addresses", "server address tailscale internet certificate connection", SettingsPage.CONNECTION),
+    SettingsEntry("Show the tour again", "tour help how", SettingsPage.HELP),
+)
+
+private fun fold(s: String) = java.text.Normalizer.normalize(s.lowercase(), java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "")
+
+/** Every typed word must start a word of the option's name, extra words or page ("fol" finds "Folders to back up"). */
+private fun searchSettings(query: String, kid: Boolean): List<SettingsEntry> {
+    val typed = fold(query).split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
+    if (typed.isEmpty()) return emptyList()
+    return SETTINGS_INDEX.filter { e ->
+        (e.kids || !kid) && fold("${e.label} ${e.words} ${e.page.title}").split(Regex("[^\\p{L}\\p{N}]+"))
+            .let { words -> typed.all { t -> words.any { it.startsWith(t) } } }
+    }
 }
 
 /** A titled group of rows on one card, like a well-kept settings page. */

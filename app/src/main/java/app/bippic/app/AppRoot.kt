@@ -86,6 +86,8 @@ sealed interface Overlay {
     data object Privacy : Overlay
     /** Family > Photo frames ("Grandparents mode"): the family's TVs and tablets that show photos by themselves. */
     data object Frames : Overlay
+    /** "This week in our family": the weekly digest made by the family server (Family tab card, the Sunday note). */
+    data object Digest : Overlay
 }
 
 @Composable
@@ -730,6 +732,7 @@ private fun Main(activity: MainActivity, onSignedOut: () -> Unit) {
         when (target) {
             "sharing" -> { overlays = emptyList(); tab = 4 }
             "family" -> push(Overlay.Family)
+            "digest" -> { overlays = emptyList(); tab = 4; push(Overlay.Digest) }
             "update" -> withContext(Dispatchers.IO) { app.bippic.immich.Updater.downloadAndInstall(activity) }
         }
         activity.openTarget.value = null
@@ -747,6 +750,7 @@ private fun Main(activity: MainActivity, onSignedOut: () -> Unit) {
                 onPrivacy = { push(Overlay.Privacy) })
             Overlay.Family -> FamilyScreen(onBack = pop)
             Overlay.Frames -> FramesScreen(activity, onBack = pop)
+            Overlay.Digest -> DigestScreen(onBack = pop, onSlideshow = { list, i -> push(Overlay.Slideshow(list, i)) })
             Overlay.People -> PeopleScreen(onBack = pop, push = push)
             Overlay.Map -> MapScreen(onBack = pop, push = push)
             Overlay.Vault -> VaultRoot(activity, onClose = pop)

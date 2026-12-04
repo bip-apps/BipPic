@@ -560,6 +560,27 @@ class Family private constructor(private val context: Context) {
         return privacyOf(JSONObject(text))
     }
 
+    /** The web viewer's address on this family server (Settings > Open on another device). */
+    val webViewerUrl: String? get() = app.bippic.app.WebViewer.link(serverUrl)
+
+    /** One browser signed in to the web viewer as this person ("Chrome on Windows"); times in seconds. */
+    data class WebBrowser(val id: Long, val label: String, val since: Long, val lastSeen: Long)
+
+    /** The browsers signed in to the web viewer as this person, most recently used first. */
+    fun webBrowsers(): List<WebBrowser> {
+        val arr = JSONObject(api("GET", "/family/web/sessions")).optJSONArray("browsers") ?: return emptyList()
+        return (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            WebBrowser(o.getLong("id"), o.optString("label").ifBlank { "A browser" }, o.optLong("since"), o.optLong("last_seen"))
+        }
+    }
+
+    /** Signs one browser out of the web viewer (its Immich key is deleted on the server). */
+    fun webSignOut(id: Long) { api("DELETE", "/family/web/sessions/$id") }
+
+    /** Signs every browser out of the web viewer (this person's). Returns how many. */
+    fun webSignOutAll(): Int = JSONObject(api("POST", "/family/web/sessions/sign-out-all", JSONObject())).optInt("signed_out")
+
     fun approve(id: Long) { api("POST", "/family/requests/$id/approve", JSONObject()) }
     fun refuse(id: Long) { api("POST", "/family/requests/$id/refuse", JSONObject()) }
     fun setRole(memberId: String, role: String) { api("PUT", "/family/members/$memberId", JSONObject().put("role", role)) }
@@ -616,7 +637,7 @@ class Family private constructor(private val context: Context) {
                     p.optJSONArray("frames")?.strings()),
                 app.bippic.app.PrivacyWords.Server(s.optString("access", "domain"), s.optBoolean("outside_links"),
                     s.optBoolean("pinned")),
-                outside)
+                outside, r.optJSONObject("web")?.optInt("browsers"))
         }
 
         private fun b64url(b: ByteArray) = Base64.encodeToString(b, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)

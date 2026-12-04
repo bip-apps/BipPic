@@ -12,6 +12,7 @@ screens it summarises (nothing here can be seen that those routes wouldn't show)
 - how the server is reached, from BIPPIC_PUBLIC_URL: Home Wi-Fi only (an IP address, with the certificate
   pinned by the phones when the server has a fingerprint), Tailscale, a home-network name, or its own domain;
   and whether outside links are possible.
+- the web viewer: how many browsers this person has signed in (web.py).
 
 It changes nothing and calls nothing upstream (no Immich, no Pocket ID): counts and names from this server's
 own database. With circles off it still answers, without the outside part.
@@ -117,6 +118,9 @@ def privacy_router(db: Database, cfg, member_dep) -> APIRouter:
                                             "server": server(cfg)}
         # Kids share nothing outside the family ("Ask a parent"): their check has no outside part.
         out["outside"] = outside(db, m) if cfg.circles and not kid else None
+        # The web viewer (web.py): how many browsers this person has signed in ("Sign out all" in the app).
+        from .web import browsers_of
+        out["web"] = {"browsers": browsers_of(db, m["immich_id"])}
         return out
 
     return r

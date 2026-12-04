@@ -28,7 +28,9 @@ object PrivacyWords {
     /** How the family server is reached, as the server sees itself: home_wifi | tailscale | home_network | domain. */
     data class Server(val access: String, val outsideLinks: Boolean, val pinned: Boolean)
 
-    data class Report(val role: String, val circles: Boolean, val people: People, val server: Server, val outside: Outside?)
+    /** [web]: browsers this person signed in to the web viewer (null: an older server that doesn't say). */
+    data class Report(val role: String, val circles: Boolean, val people: People, val server: Server, val outside: Outside?,
+                      val web: Int? = null)
 
     // ---------- the badge at the top ----------
 
@@ -180,5 +182,15 @@ object PrivacyWords {
 
     val keyLine = Line("key", Tone.GOOD, "This phone has its own key, kept locked by Android. Signing out removes it from the phone.")
 
-    val askAParent = Line("ask_parent", Tone.GOOD, "Want to share with someone outside the family? Ask a parent.")
+    /** The weekly family digest is made where the photos are, and goes nowhere else. */
+    val digestLine = Line("digest", Tone.GOOD, "Your weekly digest is made on your own server.")
+
+    /** The web viewer (/web on the family server): browsers signed in as this person, with "Sign out all". */
+    fun webLine(browsers: Int): Line = when {
+        browsers <= 0 -> Line("web", Tone.GOOD, "Web viewer: no browser is signed in as you.")
+        browsers == 1 -> Line("web", Tone.NOTE, "Web viewer: 1 browser signed in", "See it")
+        else -> Line("web", Tone.NOTE, "Web viewer: $browsers browsers signed in", "See them")
+    }
+
+    val askAParent =Line("ask_parent", Tone.GOOD, "Want to share with someone outside the family? Ask a parent.")
 }

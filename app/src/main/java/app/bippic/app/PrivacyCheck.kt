@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PersonAdd
@@ -103,6 +105,7 @@ fun PrivacyCheckScreen(onBack: () -> Unit, onFamily: () -> Unit, onSettings: () 
     var tick by remember { mutableIntStateOf(0) }
     var showOutside by remember { mutableStateOf(false) }
     var confirmStopAll by remember { mutableStateOf(false) }
+    var confirmWebOut by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     val loaded by produceState<Loaded>(Loaded.Loading, tick) { value = loadReport(family) }
     val backup = remember(tick) { Status.settings(context) }
@@ -134,6 +137,7 @@ fun PrivacyCheckScreen(onBack: () -> Unit, onFamily: () -> Unit, onSettings: () 
             "frames" -> onFrames()
             "backup" -> onSettings()
             "retry" -> tick++
+            "web" -> confirmWebOut = true
         }
     }
 
@@ -156,13 +160,14 @@ fun PrivacyCheckScreen(onBack: () -> Unit, onFamily: () -> Unit, onSettings: () 
             if (kid) {
                 Section("This phone", PrivacyWords.backupLines(backup.auto, firstQuestion, folders, waiting, backup.wifiOnly,
                     backup.mobilePhotos), ::act)
-                Section("Sharing", listOf(PrivacyWords.askAParent), ::act)
+                Section("Sharing", listOf(PrivacyWords.askAParent, PrivacyWords.digestLine), ::act)
+                report?.web?.takeIf { it > 0 }?.let { Section("Signing in", listOf(PrivacyWords.webLine(it)), ::act) }
             } else {
                 // 1. Outside the family (circles).
                 if (outside != null) Section("Outside the family", PrivacyWords.outsideLines(outside, now), ::act)
                 // 2. Who's in your circles.
                 report?.let { Section(if (circles) "Who's in your circles" else "Your family",
-                    PrivacyWords.peopleLines(it.people, admin, circles), ::act) }
+                    PrivacyWords.peopleLines(it.people, admin, circles) + PrivacyWords.digestLine, ::act) }
                 // 3. This phone.
                 Section("This phone", PrivacyWords.backupLines(backup.auto, firstQuestion, folders, waiting, backup.wifiOnly,
                     backup.mobilePhotos), ::act)
@@ -172,7 +177,8 @@ fun PrivacyCheckScreen(onBack: () -> Unit, onFamily: () -> Unit, onSettings: () 
                     listOfNotNull(report?.server?.takeIf { circles }?.let { PrivacyWords.outsideLinksLine(it.outsideLinks) })
                 if (reached.isNotEmpty()) Section("How your server is reached", reached, ::act)
                 // 5. Signing in.
-                Section("Signing in", listOf(PrivacyWords.signInLine(immich.signInMethod, immich.userName), PrivacyWords.keyLine), ::act)
+                Section("Signing in", listOf(PrivacyWords.signInLine(immich.signInMethod, immich.userName), PrivacyWords.keyLine) +
+                    listOfNotNull(report?.web?.let { PrivacyWords.webLine(it) }), ::act)
             }
             Text("This check only reads. Nothing is changed unless you tap a button.",
                 style = MaterialTheme.typography.labelMedium, color = Palette.muted,
@@ -182,6 +188,7 @@ fun PrivacyCheckScreen(onBack: () -> Unit, onFamily: () -> Unit, onSettings: () 
     }
 
     if (showOutside) SharedOutsideScreen(onClose = { showOutside = false; tick++ })
+    if (confirmWebOut) WebBrowsersDialog(family, onDone = { said -> confirmWebOut = false; said?.let { message = it }; tick++ })
     if (confirmStopAll) AlertDialog(
         onDismissRequest = { confirmStopAll = false },
         title = { Text("Stop all outside shares?") },
@@ -226,6 +233,8 @@ private fun iconOf(key: String): ImageVector = when (key) {
     "key" -> Icons.Default.Lock
     "ask_parent" -> Icons.Default.FamilyRestroom
     "retry" -> Icons.Default.CloudOff
+    "digest" -> Icons.Default.AutoAwesome
+    "web" -> Icons.Default.Language
     else -> Icons.Default.Info
 }
 
@@ -300,5 +309,76 @@ fun PrivacyCheckLine(onOpen: () -> Unit, modifier: Modifier = Modifier) {
                 color = if (summary == null) Palette.muted else tint, maxLines = 1)
         }
         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Palette.muted)
+    }
+}
+
+
+/**
+ * The browsers signed in to the web viewer as you (owner, 2026-12-04: "I cannot sign out one browser"): each with
+ * when it signed in and was last used, and its own Sign out; Sign out all below. Nothing happens to the photos.
+ */
+@Composable
+private fun WebBrowsersDialog(family: Family, onDone: (String?) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var tick by remember { mutableIntStateOf(0) }
+    var said by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    val list by produceState<List<Family.WebBrowser>?>(null, tick) {
+        value = withContext(Dispatchers.IO) { runCatching { family.webBrowsers() }.getOrNull() }
+    }
+    fun run(what: () -> String) {
+        busy = true
+        scope.launch {
+            said = runCatching { withContext(Dispatchers.IO) { what() } }.getOrElse { it.message ?: "Couldn't reach the server" }
+            busy = false; tick++
+        }
+    }
+    AlertDialog(
+        onDismissRequest = { onDone(said) },
+        title = { Text("Browsers signed in as you") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(Gold.s3)) {
+                Text("Signing one out ends it there right away. This phone stays signed in, and nothing happens to your photos.",
+                    style = MaterialTheme.typography.bodySmall, color = Palette.muted)
+                val l = list
+                when {
+                    l == null -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                    l.isEmpty() -> Text("No browser is signed in as you.", style = MaterialTheme.typography.bodyMedium)
+                    else -> l.forEach { b ->
+                        Row(Modifier.fillMaxWidth().clip(Gold.medium).background(Palette.chip).padding(Gold.s3),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(b.label, style = MaterialTheme.typography.bodyLarge)
+                                Text("Signed in ${day(b.since)} · used ${ago(b.lastSeen)}",
+                                    style = MaterialTheme.typography.bodySmall, color = Palette.muted)
+                            }
+                            TextButton(enabled = !busy, onClick = { run { family.webSignOut(b.id); "Signed out ${b.label}." } }) {
+                                Text("Sign out", color = StopAllRed)
+                            }
+                        }
+                    }
+                }
+                said?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.blue) }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onDone(said) }) { Text("Done") } },
+        dismissButton = {
+            if ((list?.size ?: 0) > 1) TextButton(enabled = !busy, onClick = {
+                run { family.webSignOutAll().let { n -> if (n == 1) "Signed out 1 browser." else "Signed out $n browsers." } }
+            }) { Text("Sign out all", color = StopAllRed) }
+        },
+    )
+}
+
+private fun day(sec: Long): String =
+    java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(sec * 1000))
+
+private fun ago(sec: Long): String {
+    val m = (System.currentTimeMillis() / 1000 - sec) / 60
+    return when {
+        m < 2 -> "just now"
+        m < 60 -> "$m minutes ago"
+        m < 60 * 24 -> (m / 60).let { h -> if (h == 1L) "1 hour ago" else "$h hours ago" }
+        else -> (m / (60 * 24)).let { d -> if (d == 1L) "1 day ago" else "$d days ago" }
     }
 }

@@ -473,6 +473,14 @@ def family_router(db: Database, cfg: FamilyConfig) -> APIRouter:
         return ("This code works once and expires in 30 minutes." if inv["kid_qr"]
                 else "This link works once and expires in 2 days.")
 
+    def web_viewer(code: str, inv) -> str:
+        """iPhone or computer: the web viewer (web.py) joins with the same invite, in the browser. Not for a kid's
+        sign-in code (that one signs a kid's phone in, in the app)."""
+        if inv["kid_qr"]:
+            return ""
+        return (f'<p class="w">No Android? <a href="/web/join/{html.escape(code)}">Open the web viewer</a>: '
+                f'see the photos in Safari or any browser.</p>')
+
     @r.get("/join/{code}", response_class=HTMLResponse)
     def join_page(code: str):
         inv = find_invite(code)
@@ -493,13 +501,15 @@ def family_router(db: Database, cfg: FamilyConfig) -> APIRouter:
 main{{max-width:480px;margin:0 auto;padding:40px 22px}}h1{{font-size:30px;margin:0 0 8px}}
 p{{color:#9AA7B5}}a.b{{display:block;text-align:center;background:#8AB4FF;color:#0B0F14;font-weight:600;
 padding:16px;border-radius:16px;text-decoration:none;margin:24px 0}}
-a.o{{background:none;color:#8AB4FF;border:1px solid #8AB4FF;margin-top:-8px}}ol{{padding-left:20px}}li{{margin:8px 0}}</style></head>
+a.o{{background:none;color:#8AB4FF;border:1px solid #8AB4FF;margin-top:-8px}}ol{{padding-left:20px}}li{{margin:8px 0}}
+p.w a{{color:#8AB4FF;font-weight:600}}</style></head>
 <body><main><h1>Hi {name}</h1><p>{intro}</p>
 <a class="b" href="/join/{html.escape(code)}/BipPic.apk">Download BipPic</a>
 <a class="b o" href="{open_app}">Already have BipPic? Open it</a>
 <ol><li>Open the downloaded file and allow installing it (Android asks once).</li>
 <li>Open BipPic, tap <b>Join with an invite</b> and scan the same QR code again.</li>
 {last_step}</ol>
+{web_viewer(code, inv)}
 <p>{lasts}</p></main></body></html>"""
 
     def circle_page(code: str, inv) -> HTMLResponse:
@@ -521,7 +531,8 @@ a.o{{background:none;color:#8AB4FF;border:1px solid #8AB4FF;margin-top:-8px}}ol{
 <a class="b o" href="{open_app}">Already have BipPic? Open it</a>
 <ol><li>Open the downloaded file and allow installing it (Android asks once).</li>
 <li>Open BipPic, tap <b>Join with an invite</b> and scan the same QR code again.</li>
-{setup_step(inv)}</ol>"""
+{setup_step(inv)}</ol>
+{web_viewer(code, inv)}"""
         else:
             step1 = """<h2>1 · Photos: BipPic</h2><p>This part of the invite is already used or expired. Joined already?
 Sign in to BipPic. Otherwise ask for a new invite.</p>"""
@@ -1009,6 +1020,18 @@ Sign in to BipPic. Otherwise ask for a new invite.</p>"""
         tv_service.start()
     # Photo frames ("Grandparents mode"): a TV or a tablet showing what the family TV may show (frames.py).
     r.include_router(frames_mod.frames_router(db, cfg, member, tv_service))
+    # The weekly family digest ("This week in our family", both builds): from the family TV set only (digest.py).
+    from .digest import digest_router
+    digest = digest_router(db, member, tv_service)
+    r.include_router(digest)
+    r.digest_service = digest.digest_service
     r.tv_service = tv_service       # for tests and maintenance
     r.member_dep = member           # who is calling, for the circles routes (main.py)
+    # The web viewer (web.py) reuses the very same checks and invite steps (no second copy of the rules).
+    import types
+    r.web_hooks = types.SimpleNamespace(
+        member=member, limit=limit, find_invite=find_invite, photos_valid=photos_valid, join=join,
+        join_status=join_status, join_done=join_done, join_password=join_password,
+        join_friend=join_friend if cfg.circles else None, join_friend_key=join_friend_key if cfg.circles else None,
+        JoinIn=JoinIn, KidSignIn=KidSignIn, KidKeyIn=KidKeyIn, PasswordIn=PasswordIn)
     return r
