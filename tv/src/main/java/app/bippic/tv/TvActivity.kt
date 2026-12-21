@@ -125,7 +125,7 @@ private val Card = Color(0xFF121A23)
 private val TextC = Color(0xFFE8EDF3)
 private val Soft = Color(0xFFDDE5EC)
 private val Muted = Color(0xFF9AA7B5)
-private val Teal = Color(0xFF3DFFD5)
+private val Blue = Color(0xFF8AB4FF)
 private val Amber = Color(0xFFF2B35B)
 
 private fun manrope(w: Int) = Font(R.font.manrope, weight = FontWeight(w), variationSettings = FontVariation.Settings(FontVariation.weight(w)))
@@ -172,7 +172,11 @@ class TvActivity : ComponentActivity() {
         HomePin.init(this) // the pinned certificate of a "Home Wi-Fi only" server, before any call
         takeLink(intent)
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme(background = Ground, surface = Ground, primary = Teal), typography = TvType) {
+            MaterialTheme(colorScheme = darkColorScheme(
+                background = Ground, onBackground = TextC, surface = Ground, onSurface = TextC,
+                primary = Blue, onPrimary = Ground, secondary = Amber, onSecondary = Ground,
+                surfaceVariant = Card, onSurfaceVariant = Muted,
+            ), typography = TvType) {
                 Box(Modifier.fillMaxSize().background(Ground)) { TvRoot() }
             }
         }
@@ -354,7 +358,7 @@ private fun ServerScreen(onSaved: (String) -> Unit) {
 @Composable
 private fun Step(n: String, text: String) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(40.dp).clip(CircleShape).background(Teal), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(40.dp).clip(CircleShape).background(Blue), contentAlignment = Alignment.Center) {
             Text(n, style = MaterialTheme.typography.titleLarge, color = Ground)
         }
         Text(text, style = MaterialTheme.typography.titleLarge, color = TextC, modifier = Modifier.padding(start = 18.dp))
@@ -386,6 +390,7 @@ private fun Focusable(onClick: () -> Unit, modifier: Modifier = Modifier, shape:
         .zIndex(if (focused) 1f else 0f)
         .graphicsLayer { scaleX = scale; scaleY = scale }
         .shadow(if (focused) 24.dp else 0.dp, shape)
+        .background(Ground, shape)
         .border(4.dp, if (focused) FocusRing else Color.Transparent, shape)
         .padding(4.dp)
         .clip(shape)
@@ -397,8 +402,8 @@ private fun Focusable(onClick: () -> Unit, modifier: Modifier = Modifier, shape:
 private fun Pill(text: String, modifier: Modifier = Modifier, primary: Boolean = false, onFocus: () -> Unit = {}, onClick: () -> Unit) {
     Focusable(onClick = onClick, modifier = modifier, shape = RoundedCornerShape(50), grow = 1.06f, onFocus = onFocus) { focused ->
         Text(text, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-            color = if (focused) Ground else TextC,
-            modifier = Modifier.background(when { focused -> Color.White; primary -> Color(0x40FFFFFF); else -> Color(0x22FFFFFF) })
+            color = if (focused || primary) Ground else TextC,
+            modifier = Modifier.background(if (focused || primary) Blue else Card)
                 .padding(horizontal = 26.dp, vertical = 12.dp))
     }
 }
@@ -596,7 +601,7 @@ private fun HomeScreen(store: TvStore, mem: HomeMemory, onOpen: Opener, onCollec
                 Text("BipPic", style = MaterialTheme.typography.titleLarge, color = TextC)
                 Text(store.name, style = MaterialTheme.typography.labelLarge, color = Muted, modifier = Modifier.padding(start = 13.dp))
                 Spacer(Modifier.weight(1f))
-                Box(Modifier.size(8.dp).clip(CircleShape).background(if (TvApi.direct) Teal else Amber))
+                Box(Modifier.size(8.dp).clip(CircleShape).background(if (TvApi.direct) Blue else Amber))
                 Text(if (TvApi.direct) "Home Wi-Fi" else "Internet", style = MaterialTheme.typography.labelLarge, color = Muted,
                     modifier = Modifier.padding(start = 8.dp, end = 21.dp))
                 Clock()
@@ -958,7 +963,7 @@ private fun ViewerScreen(store: TvStore, s: Screen.Viewer, onBack: () -> Unit) {
             modifier = Modifier.align(Alignment.TopStart).padding(start = 56.dp, top = 34.dp)) {
             Row(Modifier.clip(RoundedCornerShape(50)).background(Color(0xB3000000)).padding(horizontal = 21.dp, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(10.dp).clip(CircleShape).background(Teal))
+                Box(Modifier.size(10.dp).clip(CircleShape).background(Blue))
                 Text("Sent by ${from ?: ""}", style = MaterialTheme.typography.titleLarge, color = Color.White, modifier = Modifier.padding(start = 13.dp))
             }
         }
@@ -1159,7 +1164,7 @@ private fun SettingsScreen() {
                             if (r.hint.isNotBlank()) Text(r.hint, style = MaterialTheme.typography.labelLarge, color = Muted)
                         }
                         Text((if (focused) "◀  " else "") + r.value + (if (focused) "  ▶" else ""),
-                            style = MaterialTheme.typography.titleLarge, color = if (focused) Teal else Soft)
+                            style = MaterialTheme.typography.titleLarge, color = if (focused) Blue else Soft)
                     }
                 }
             }

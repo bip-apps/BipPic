@@ -114,7 +114,7 @@ fun AppRoot(activity: MainActivity) {
             openedByLink = activity.join.value != null || activity.connect.value != null ||
                 activity.oauthCallback.value != null || activity.connectError.value != null))
     }
-    androidx.compose.material3.MaterialTheme(colorScheme = BipColors, typography = BipType) {
+    androidx.compose.material3.MaterialTheme(colorScheme = BipColors, typography = BipType, shapes = BipShapes) {
         Surface(Modifier.fillMaxSize(), color = Palette.ground) {
             if (frame) FrameHome { frame = false; connectTick++ }
             else if (showTour) TourScreen { FirstRun.markSeen(activity); showTour = false }
@@ -776,7 +776,11 @@ private fun Main(activity: MainActivity, onSignedOut: () -> Unit) {
         containerColor = Palette.ground,
         bottomBar = {
             if (!SelectionUi.active) NavigationBar(containerColor = Palette.card) {
-                val colors = NavigationBarItemDefaults.colors(indicatorColor = Palette.chip)
+                val colors = NavigationBarItemDefaults.colors(
+                    selectedIconColor = Palette.ground, indicatorColor = Palette.blue,
+                    selectedTextColor = Palette.blue, unselectedIconColor = Palette.muted,
+                    unselectedTextColor = Palette.muted,
+                )
                 NavigationBarItem(tab == 0, { tab = 0 }, { Icon(Icons.Default.Image, null) }, label = { Text("Photos") }, colors = colors)
                 NavigationBarItem(tab == 1, { tab = 1 }, { Icon(Icons.Default.Search, null) }, label = { Text("Search") }, colors = colors)
                 NavigationBarItem(tab == 2, { tab = 2 }, { Icon(Icons.Default.AutoAwesome, null) }, label = { Text("Memories") }, colors = colors)

@@ -2,6 +2,7 @@ package app.bippic.app
 
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Typography
+import androidx.compose.material3.Shapes
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -39,6 +40,15 @@ object Gold {
     val large = RoundedCornerShape(21.dp)
     val pill = RoundedCornerShape(50)
 }
+
+// Shared Bip component geometry. Media layout continues to use Gold.gap.
+val BipShapes = Shapes(
+    extraSmall = Gold.small,
+    small = Gold.medium,
+    medium = Gold.medium,
+    large = Gold.large,
+    extraLarge = RoundedCornerShape(28.dp),
+)
 
 // Manrope (titles) and Inter (text), bundled (SIL Open Font License, see assets/licenses).
 private fun manrope(w: Int) = Font(R.font.manrope, weight = FontWeight(w), variationSettings = FontVariation.Settings(FontVariation.weight(w)))

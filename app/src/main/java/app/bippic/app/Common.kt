@@ -66,11 +66,29 @@ object Palette {
     val amber = Color(0xFFF2B35B)
     val green = Color(0xFF7DD3A8)
     val tile = Color(0xFF1A2129)
+    val outline = Color(0xFF78889B)
+    val line = Color(0xFF344353)
+    val error = Color(0xFFFF8A80)
 }
 
 val BipColors = darkColorScheme(
-    primary = Palette.blue, onPrimary = Palette.ground, background = Palette.ground, surface = Palette.ground,
-    surfaceVariant = Palette.card, onSurface = Palette.text, onSurfaceVariant = Palette.muted, secondary = Palette.amber,
+    primary = Palette.blue, onPrimary = Palette.ground,
+    primaryContainer = Color(0xFF183856), onPrimaryContainer = Color(0xFFDCEAFF),
+    secondary = Palette.amber, onSecondary = Palette.ground,
+    secondaryContainer = Color(0xFF45321D), onSecondaryContainer = Color(0xFFFFE8C9),
+    tertiary = Palette.blue, onTertiary = Palette.ground,
+    tertiaryContainer = Color(0xFF183856), onTertiaryContainer = Color(0xFFDCEAFF),
+    background = Palette.ground, onBackground = Palette.text,
+    surface = Palette.ground, onSurface = Palette.text,
+    surfaceVariant = Palette.card, onSurfaceVariant = Palette.muted,
+    surfaceTint = Palette.blue,
+    surfaceContainerLowest = Palette.ground, surfaceContainerLow = Palette.card,
+    surfaceContainer = Palette.chip, surfaceContainerHigh = Palette.tile,
+    surfaceContainerHighest = Color(0xFF253241),
+    outline = Palette.outline, outlineVariant = Palette.line,
+    inverseSurface = Palette.text, inverseOnSurface = Palette.ground, inversePrimary = Color(0xFF245679),
+    error = Palette.error, onError = Palette.ground,
+    errorContainer = Color(0xFF472624), onErrorContainer = Color(0xFFFFDAD6),
 )
 
 /** A server asset (Immich AssetResponseDto) as a timeline item. */

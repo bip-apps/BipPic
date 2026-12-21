@@ -4,6 +4,8 @@ All notable changes to BipPic. The apps and the server share one version (`VERSI
 
 ## [Unreleased]
 
+- Standardize phone headers, selected navigation, component shapes and explicit Material color roles while retaining the BipPic palette and typography; use the same blue actions and dark-gap gold focus on TV.
+
 - Keep Photos filter and scroll position while opening viewers, settings or other tabs; keep result-list scroll while opening a photo. Failed result loads now offer retry instead of reporting zero matches.
 
 - Show a consistent, evidence-limited backup queue status in Photos, the backup sheet, and Settings. Do not claim a complete or verified backup from a zero queue. Keep the worker and all backup choices unchanged.

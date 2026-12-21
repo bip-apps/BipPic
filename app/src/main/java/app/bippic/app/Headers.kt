@@ -26,6 +26,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -41,10 +42,11 @@ import app.bippic.immich.Immich
 /** Header of a main tab. [actions] sit just before the Settings button. */
 @Composable
 fun TabHeader(title: String, onSettings: () -> Unit, sub: String? = null, actions: @Composable RowScope.() -> Unit = {}) {
-    Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 18.dp, end = 10.dp, top = 10.dp, bottom = 2.dp),
+    Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = Gold.s5, end = Gold.s3, top = Gold.s3, bottom = Gold.s3),
         verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.displaySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, style = MaterialTheme.typography.headlineMedium, maxLines = 2,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
             sub?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = Palette.muted) }
         }
         actions()
@@ -55,11 +57,12 @@ fun TabHeader(title: String, onSettings: () -> Unit, sub: String? = null, action
 /** Header of a page opened over the tabs: back, title, optional line under it and actions. */
 @Composable
 fun PageHeader(title: String, onBack: () -> Unit, sub: String? = null, actions: @Composable RowScope.() -> Unit = {}) {
-    Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 6.dp, end = 10.dp, top = 10.dp, bottom = 2.dp),
+    Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = Gold.s2, end = Gold.s3, top = Gold.s3, bottom = Gold.s3),
         verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.headlineMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, style = MaterialTheme.typography.headlineSmall, maxLines = 2,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
             sub?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = Palette.muted) }
         }
         actions()
@@ -67,16 +70,16 @@ fun PageHeader(title: String, onBack: () -> Unit, sub: String? = null, actions: 
 }
 
 /**
- * Your initial in an amber circle with a small gear on its corner: the one way into Settings, on every
+ * Your initial in a blue circle with a small gear on its corner: the one way into Settings, on every
  * tab. The gear says what it opens (a first-time tester didn't guess that the initial was Settings).
  */
 @Composable
 fun SettingsButton(onClick: () -> Unit) {
     val context = LocalContext.current
     val initial = remember { Immich.get(context).userName.take(1).uppercase() }
-    Box(Modifier.padding(start = 4.dp).size(48.dp).clickable(onClick = onClick)
+    Box(Modifier.padding(start = Gold.s1).size(48.dp).clip(CircleShape).clickable(onClick = onClick)
         .semantics(mergeDescendants = true) { contentDescription = "Settings"; role = Role.Button }) {
-        Box(Modifier.align(Alignment.Center).size(40.dp).clip(CircleShape).background(Palette.amber), contentAlignment = Alignment.Center) {
+        Box(Modifier.align(Alignment.Center).size(40.dp).clip(CircleShape).background(Palette.blue), contentAlignment = Alignment.Center) {
             Text(initial, color = Palette.ground, fontWeight = FontWeight.Bold)
         }
         Box(Modifier.align(Alignment.BottomEnd).size(18.dp).clip(CircleShape).background(Palette.card),
