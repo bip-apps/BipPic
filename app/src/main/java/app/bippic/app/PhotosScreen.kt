@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -62,14 +64,15 @@ fun PhotosScreen(
     onRefresh: suspend () -> Unit, waitingApproval: Int = 0, onFamily: () -> Unit = {},
     onSlideshow: (List<Item>) -> Unit = {}, onMap: () -> Unit = {}, onPeople: () -> Unit = {},
     onHighlight: (Highlight) -> Unit = {},
+    galleryState: LazyListState, filter: Library.Filter, onFilter: (Library.Filter) -> Unit,
 ) {
     var backupSheet by remember { mutableStateOf(false) }
-    var filter by remember { mutableStateOf(Library.Filter.ALL) }
     var layout by remember { mutableStateOf(Layout.load(activity)) }
     var layoutMenu by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(setOf<String>()) }
     androidx.activity.compose.BackHandler(enabled = selected.isNotEmpty()) { selected = emptySet() }
     androidx.compose.runtime.LaunchedEffect(selected.isNotEmpty()) { SelectionUi.active = selected.isNotEmpty() }
+    DisposableEffect(Unit) { onDispose { SelectionUi.active = false } }
     var update by remember { mutableStateOf<app.bippic.immich.Updater.Available?>(null) }
     androidx.compose.runtime.LaunchedEffect(Unit) {
         update = runCatching { withContext(Dispatchers.IO) { app.bippic.immich.Updater.check(activity) } }.getOrNull()
@@ -93,7 +96,13 @@ fun PhotosScreen(
     val top: @Composable () -> Unit = {
         Column {
             if (filter == Library.Filter.ALL) all?.let { HighlightsStrip(it, version, onHighlight) }
-            QuickFilters(filter, { filter = it },
+            QuickFilters(filter, { next ->
+                if (next != filter) {
+                    selected = emptySet()
+                    onFilter(next)
+                    scope.launch { galleryState.scrollToItem(0) }
+                }
+            },
                 backup = { BackupChip(version, refreshing, waitingHere) { backupSheet = true } },
                 onPeople = onPeople, onPlaces = onMap)
         }
@@ -171,6 +180,7 @@ fun PhotosScreen(
                     else "Nothing in “${filter.label}” yet.", color = Palette.muted, modifier = Modifier.padding(32.dp))
             }
             else -> Gallery(list, layout, onOpen = { i -> onOpen(list, i) }, modifier = Modifier.weight(1f),
+                state = galleryState,
                 header = if (selected.isEmpty()) ({ item(key = "top") { top() } }) else null,
                 selection = if (selected.isEmpty()) null else selected,
                 onSelect = { i -> val k = list[i].key; selected = if (k in selected) selected - k else selected + k })

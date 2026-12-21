@@ -35,6 +35,9 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -75,7 +78,10 @@ sealed interface Overlay {
     data class Slideshow(val items: List<Item>, val index: Int) : Overlay
     /** [album]: an album's photos (it can then be shared whole, "Who can see this?", in the public build). */
     data class Results(val title: String, val album: Boolean = false, val albumId: String? = null,
-                       val load: suspend () -> List<Item>) : Overlay
+                       val load: suspend () -> List<Item>) : Overlay {
+        // Only scroll coordinates; the result is loaded again when returning from the viewer.
+        val scrollState = LazyListState()
+    }
     data object Settings : Overlay
     data object Family : Overlay
     data object People : Overlay
@@ -655,7 +661,10 @@ private fun ChoosePassword(busy: Boolean, onChoose: (String) -> Unit) {
 
 @Composable
 private fun Main(activity: MainActivity, onSignedOut: () -> Unit) {
-    var tab by remember { mutableIntStateOf(0) }
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    // Main outlives full-screen viewers, settings and other tabs. Keep coordinates, not media.
+    val timelineState = rememberLazyListState()
+    var timelineFilter by rememberSaveable { mutableStateOf(Library.Filter.ALL) }
     var overlays by remember { mutableStateOf(listOf<Overlay>()) }
     var version by remember { mutableIntStateOf(0) }
     var waiting by remember { mutableIntStateOf(0) }    // join requests for the admin
@@ -780,6 +789,7 @@ private fun Main(activity: MainActivity, onSignedOut: () -> Unit) {
             when (tab) {
                 0 -> PhotosScreen(activity, version, onOpen = { list, i -> push(Overlay.Viewer(list, i)) },
                     onSettings = { push(Overlay.Settings) }, onRefresh = refresh,
+                    galleryState = timelineState, filter = timelineFilter, onFilter = { timelineFilter = it },
                     waitingApproval = waiting, onFamily = { push(Overlay.Family) },
                     onSlideshow = { list -> push(Overlay.Slideshow(list, 0)) }, onMap = { push(Overlay.Map) },
                     onPeople = { push(Overlay.People) },

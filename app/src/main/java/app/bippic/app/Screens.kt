@@ -31,6 +31,8 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Button
+import kotlinx.coroutines.CancellationException
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
@@ -96,14 +98,23 @@ private fun ServerImage(load: suspend () -> File?, modifier: Modifier) {
 
 @Composable
 fun ResultsScreen(r: Overlay.Results, onOpen: (List<Item>, Int) -> Unit, onBack: () -> Unit) {
-    var error by remember { mutableStateOf<String?>(null) }
-    val items by produceState<List<Item>?>(null, r) {
-        value = runCatching { withContext(Dispatchers.IO) { r.load() } }.onFailure { error = it.message }.getOrDefault(emptyList())
+    var retry by remember(r) { mutableStateOf(0) }
+    val result by produceState<Result<List<Item>>?>(null, r, retry) {
+        value = null
+        value = try {
+            Result.success(withContext(Dispatchers.IO) { r.load() })
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            Result.failure(failure)
+        }
     }
+    val items = result?.getOrNull()
+    val failed = result?.isFailure == true
     Column(Modifier.fillMaxSize()) {
         var share by remember { mutableStateOf(false) }
         var shared by remember { mutableStateOf<String?>(null) }
-        PageHeader(r.title, onBack, sub = shared ?: items?.let { "${it.size} found" }) {
+        PageHeader(r.title, onBack, sub = if (failed) "Could not load" else shared ?: items?.let { "${it.size} found" }) {
             // A whole album, "Who can see this?" (public build only: circles).
             if (r.album && app.bippic.BuildConfig.CIRCLES && !items.isNullOrEmpty())
                 IconButton(onClick = { share = true }) { Icon(Icons.Default.Share, "Share this album") }
@@ -111,9 +122,13 @@ fun ResultsScreen(r: Overlay.Results, onOpen: (List<Item>, Int) -> Unit, onBack:
         if (share) items?.let { WhoCanSeeSheet(it, title = r.title, albumId = r.albumId, onDismiss = { share = false }) { msg -> share = false; shared = msg } }
         val list = items
         when {
+            failed -> Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Could not load these photos. Check your connection and try again.", color = Palette.muted)
+                Button(onClick = { retry++ }) { Text("Try again") }
+            }
             list == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            list.isEmpty() -> Text(error ?: "Nothing found.", color = Palette.muted, modifier = Modifier.padding(24.dp))
-            else -> Gallery(list, Layout.load(LocalContext.current), onOpen = { onOpen(list, it) })
+            list.isEmpty() -> Text("Nothing found.", color = Palette.muted, modifier = Modifier.padding(24.dp))
+            else -> Gallery(list, Layout.load(LocalContext.current), onOpen = { onOpen(list, it) }, state = r.scrollState)
         }
     }
 }

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -157,11 +158,11 @@ fun Gallery(
     header: (LazyListScope.() -> Unit)? = null,
     selection: Set<String>? = null,            // keys of selected items; null = not selecting
     onSelect: ((Int) -> Unit)? = null,         // long-press, or tap while selecting
+    state: LazyListState = rememberLazyListState(),
 ) {
     val tap: (Int) -> Unit = { i -> if (selection != null && onSelect != null) onSelect(i) else onOpen(i) }
     val context = androidx.compose.ui.platform.LocalContext.current
     var columns by remember { mutableIntStateOf(Layout.columns(context)) }
-    val state = rememberLazyListState()
     BoxWithConstraints(modifier.fillMaxSize()) {
         val width = maxWidth.value
         val gap = Gold.gap.value

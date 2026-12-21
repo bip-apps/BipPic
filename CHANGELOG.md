@@ -4,6 +4,8 @@ All notable changes to BipPic. The apps and the server share one version (`VERSI
 
 ## [Unreleased]
 
+- Keep Photos filter and scroll position while opening viewers, settings or other tabs; keep result-list scroll while opening a photo. Failed result loads now offer retry instead of reporting zero matches.
+
 - Show a consistent, evidence-limited backup queue status in Photos, the backup sheet, and Settings. Do not claim a complete or verified backup from a zero queue. Keep the worker and all backup choices unchanged.
 - Give backup status its own area; clarify phone-only media.
 - Web viewer: modal focus, keyboard navigation, and focus return; retain native video controls and existing sharing permissions.
