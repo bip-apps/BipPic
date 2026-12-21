@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.AutoDelete
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Devices
@@ -87,6 +88,7 @@ import app.bippic.BuildConfigInfo
 import app.bippic.MainActivity
 import app.bippic.immich.HomePin
 import app.bippic.backup.LibraryBackupWorker
+import app.bippic.backup.BackupDisplay
 import app.bippic.backup.Status
 import app.bippic.immich.Immich
 import app.bippic.library.LibraryDb
@@ -107,8 +109,9 @@ fun AppSettings(activity: MainActivity, onBack: () -> Unit, freeUp: (List<app.bi
     val folderList by produceState(emptyList<app.bippic.backup.BackupRules.Folder>(), chosenFolders, tick) {
         value = withContext(Dispatchers.IO) { runCatching { LibraryDb.get(activity).folders() }.getOrDefault(emptyList()) }
     }
-    val waitingHere by produceState(0, backup, chosenFolders, progress, tick) {
-        value = withContext(Dispatchers.IO) { runCatching { app.bippic.library.Library.waiting(activity, Status.rules(activity)).size }.getOrDefault(0) }
+    val waitingHere by produceState<Int?>(null, backup, chosenFolders, progress, tick) {
+        value = null
+        value = withContext(Dispatchers.IO) { runCatching { app.bippic.library.Library.waiting(activity, Status.rules(activity)).size }.getOrNull() }
     }
     fun saveBackup(s: Status.Settings) { backup = s; Status.saveSettings(activity, s); LibraryBackupWorker.schedule(activity) }
     var smart by remember { mutableStateOf(SmartStorage.settings(activity)) }
@@ -126,6 +129,7 @@ fun AppSettings(activity: MainActivity, onBack: () -> Unit, freeUp: (List<app.bi
         value = withContext(Dispatchers.IO) { LibraryDb.get(activity).let { it.offlineBytes() to it.offlineReasons() } }
     }
     val path by produceState<Immich.Path?>(null, tick) { value = withContext(Dispatchers.IO) { immich.route(force = true)?.path } }
+    val backupSummary = backupDisplay(activity, progress, backup, path != null, waitingHere)
     fun saveSmart(s: SmartStorage.Settings) { smart = s; SmartStorage.save(activity, s) }
 
     val family = remember { app.bippic.immich.Family.get(activity) }
@@ -185,14 +189,14 @@ fun AppSettings(activity: MainActivity, onBack: () -> Unit, freeUp: (List<app.bi
             }
         }
 
-        // ---- three numbers at a glance
+        // ---- status is not a storage metric; give it room for a meaningful label.
+        Glance(Icons.Default.CloudSync, backupSummary.label, "Backup",
+            when (backupSummary.kind) {
+                BackupDisplay.Kind.ATTENTION -> Palette.amber
+                BackupDisplay.Kind.WORKING, BackupDisplay.Kind.ACTION -> Palette.blue
+                BackupDisplay.Kind.NEUTRAL -> Palette.muted
+            }, Modifier.padding(horizontal = Gold.s4, vertical = Gold.s2).fillMaxWidth())
         Row(Modifier.padding(horizontal = Gold.s4, vertical = Gold.s2).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Gold.s3)) {
-            Glance(Icons.Default.CloudDone, when {
-                progress.running && progress.pending > 0 -> "${progress.pending} left"
-                progress.error != null -> "Paused"
-                progress.pending > 0 -> "${progress.pending} waiting"
-                else -> "All safe"
-            }, "Backup", if (progress.error != null) Palette.amber else Palette.green, Modifier.weight(1f))
             Glance(Icons.Default.PhoneAndroid, if (n > 0) Formatter.formatShortFileSize(activity, bytes) else "0", "Can be freed",
                 Palette.blue, Modifier.weight(1f))
             Glance(Icons.Default.OfflineBolt, Formatter.formatShortFileSize(activity, used), "Ready offline", Palette.amber, Modifier.weight(1f))
@@ -283,12 +287,9 @@ fun AppSettings(activity: MainActivity, onBack: () -> Unit, freeUp: (List<app.bi
             ToggleRow(Icons.Default.BatteryChargingFull, Palette.green, "Only while charging", "Saves battery", backup.chargingOnly) {
                 saveBackup(backup.copy(chargingOnly = it))
             }
-            NavRow(Icons.Default.CloudUpload, Palette.blue, "Back up now", when {
-                progress.running && progress.pending > 0 -> "Backing up… ${progress.pending} left"
-                progress.error != null -> "Paused: ${progress.error}"
-                waitingHere > 0 -> "$waitingHere waiting in chosen folders"
-                else -> "Everything chosen is on the server"
-            }) { LibraryBackupWorker.runNow(activity, manual = true); tick++ }
+            NavRow(Icons.Default.CloudUpload, Palette.blue, "Back up now", backupSummary.label) {
+                LibraryBackupWorker.runNow(activity, manual = true); tick++
+            }
         }
 
       }
@@ -502,7 +503,7 @@ private fun ToggleRow(icon: ImageVector, tint: Color, title: String, sub: String
 private fun Glance(icon: ImageVector, value: String, label: String, tint: Color, modifier: Modifier) {
     Column(modifier.clip(Gold.large).background(Palette.card).padding(Gold.s4), verticalArrangement = Arrangement.spacedBy(Gold.s2)) {
         Icon(icon, null, tint = tint, modifier = Modifier.size(22.dp))
-        Text(value, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+        Text(value, style = MaterialTheme.typography.titleMedium, maxLines = 2)
         Text(label, style = MaterialTheme.typography.labelSmall, color = Palette.muted, maxLines = 1)
     }
 }

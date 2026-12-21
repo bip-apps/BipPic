@@ -4,6 +4,10 @@ All notable changes to BipPic. The apps and the server share one version (`VERSI
 
 ## [Unreleased]
 
+- Show a consistent, evidence-limited backup queue status in Photos, the backup sheet, and Settings. Do not claim a complete or verified backup from a zero queue. Keep the worker and all backup choices unchanged.
+- Give backup status its own area; clarify phone-only media.
+- Web viewer: modal focus, keyboard navigation, and focus return; retain native video controls and existing sharing permissions.
+
 ## [0.11.0]
 
 - First public, open-source release of BipPic (GNU AGPL-3.0-or-later): Android phone app, Fire TV /

@@ -132,7 +132,7 @@ fun ItemViewer(items: List<Item>, start: Int, onChanged: () -> Unit, onClose: ()
             Text(when (current.where) {
                 Item.Where.BOTH -> "Backed up · also on this phone"
                 Item.Where.SERVER_ONLY -> if (current.offlinePath != null) "On the server · ready offline" else "On the server"
-                Item.Where.PHONE_ONLY -> "Only on this phone · backs up soon"
+                Item.Where.PHONE_ONLY -> "Only on this phone · not backed up"
             }, color = Color(0xFFC9D2DC), fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp, bottom = 6.dp))
             message?.let { Text(it, color = Palette.amber, fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp, bottom = 6.dp)) }
             // One action bar: the everyday actions, labelled; the rest under "More".

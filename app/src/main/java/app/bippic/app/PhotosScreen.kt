@@ -81,8 +81,10 @@ fun PhotosScreen(
     val items = remember(all, filter) { all?.let { Library.apply(it, filter) } }
     // What backup will still send: only-on-this-phone items in the chosen folders (videos, start date).
     val backupChanges by Status.changes.collectAsState()
-    val waitingHere by produceState(0, all, backupChanges) {
-        value = withContext(Dispatchers.IO) { runCatching { Library.waiting(activity, Status.rules(activity)).size }.getOrDefault(0) }
+    val progress by Status.progress.collectAsState()
+    val waitingHere by produceState<Int?>(null, all, backupChanges, progress) {
+        value = null
+        if (all != null) value = withContext(Dispatchers.IO) { runCatching { Library.waiting(activity, Status.rules(activity)).size }.getOrNull() }
     }
     val scope = rememberCoroutineScope()
     var refreshing by remember { mutableStateOf(false) }
@@ -183,7 +185,7 @@ fun PhotosScreen(
 /** Details behind the symbol: backup, connection, space; refresh. */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-private fun BackupSheet(activity: MainActivity, version: Int, refreshing: Boolean, waitingHere: Int, onDismiss: () -> Unit,
+private fun BackupSheet(activity: MainActivity, version: Int, refreshing: Boolean, waitingHere: Int?, onDismiss: () -> Unit,
                         onRefresh: () -> Unit) {
     val progress by Status.progress.collectAsState()
     var settings by remember { mutableStateOf(Status.settings(activity)) }
@@ -196,14 +198,11 @@ private fun BackupSheet(activity: MainActivity, version: Int, refreshing: Boolea
     androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Palette.card) {
         Column(Modifier.fillMaxWidth().padding(horizontal = Gold.s5, vertical = Gold.s3).navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(Gold.s3)) {
-            Text(when {
-                progress.running && progress.pending > 0 -> "Backing up · ${progress.pending} left"
-                !settings.auto -> "Backup off"
-                path == null -> "Server not reachable · backup waits"
-                waitingHere > 0 -> "$waitingHere waiting in chosen folders"
-                else -> "Everything chosen is backed up"
-            }, style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
-            if (!settings.auto && waitingHere > 0) Text("$waitingHere waiting in chosen folders", color = Palette.muted)
+            val display = backupDisplay(activity, progress, settings, path != null, waitingHere)
+            Text(display.label, style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
+            if (!settings.auto && waitingHere != null && waitingHere > 0)
+                Text("$waitingHere waiting in chosen folders", color = Palette.muted)
+            Text("Queue status covers the items BipPic knows about in your chosen folders. It is not a verification of every file.", color = Palette.muted, fontSize = 13.sp)
             // Automatic backup on or off, right here.
             Row(Modifier.fillMaxWidth().clickable {
                 settings = settings.copy(auto = !settings.auto); Status.saveSettings(activity, settings)

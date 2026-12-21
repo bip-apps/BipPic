@@ -14,11 +14,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Face
@@ -42,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.bippic.backup.BackupDisplay
 import app.bippic.backup.Status
 import app.bippic.immich.FamilyActivity
 import app.bippic.immich.Immich
@@ -160,18 +161,20 @@ private fun HighlightCard(h: Highlight, onClick: () -> Unit) {
 @Composable
 fun QuickFilters(filter: Library.Filter, onFilter: (Library.Filter) -> Unit, backup: @Composable () -> Unit,
                  onPeople: () -> Unit, onPlaces: () -> Unit) {
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        backup()
-        Library.Filter.entries.forEach { f ->
-            val on = f == filter
-            Text(f.label, fontSize = 13.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (on) Palette.ground else Palette.text,
-                modifier = Modifier.clip(Gold.pill).background(if (on) Palette.text else Palette.chip)
-                    .clickable { onFilter(f) }.padding(horizontal = 12.dp, vertical = 7.dp))
+    Column(Modifier.fillMaxWidth()) {
+        Box(Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) { backup() }
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Library.Filter.entries.forEach { f ->
+                val on = f == filter
+                Text(f.label, fontSize = 13.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (on) Palette.ground else Palette.text,
+                    modifier = Modifier.clip(Gold.pill).background(if (on) Palette.text else Palette.chip)
+                        .clickable { onFilter(f) }.padding(horizontal = 12.dp, vertical = 7.dp))
+            }
+            IconChip(Icons.Default.Face, "People", Palette.text, onPeople)
+            IconChip(Icons.Default.Place, "Places", Palette.text, onPlaces)
         }
-        IconChip(Icons.Default.Face, "People", Palette.text, onPeople)
-        IconChip(Icons.Default.Place, "Places", Palette.text, onPlaces)
     }
 }
 
@@ -185,11 +188,11 @@ private fun IconChip(icon: ImageVector, label: String, tint: Color, onClick: () 
 }
 
 /**
- * Backup in words: "Backed up ✓", "Backing up 12…", "Paused: Wi-Fi only", "Backup off"… Reads the
+ * Backup in words: shows the local queue, worker and connection without promising verification. Reads the
  * same state as the backup workers ([Status]) plus how many items of the chosen folders still wait.
  */
 @Composable
-fun BackupChip(version: Int, refreshing: Boolean, waitingHere: Int, onClick: () -> Unit) {
+fun BackupChip(version: Int, refreshing: Boolean, waitingHere: Int?, onClick: () -> Unit) {
     val context = LocalContext.current
     val progress by Status.progress.collectAsState()
     val immich = remember { Immich.get(context) }
@@ -198,24 +201,28 @@ fun BackupChip(version: Int, refreshing: Boolean, waitingHere: Int, onClick: () 
     }
     val changes by Status.changes.collectAsState()
     val settings = remember(version, progress, changes) { Status.settings(context) }
-    val waiting = if (progress.running) progress.pending else waitingHere
-    val (icon, tint, label) = when {
-        path == null -> Triple(Icons.Default.CloudOff, Palette.amber, "Offline · backup waits")
-        progress.running && waiting > 0 -> Triple(Icons.Default.CloudSync, Palette.blue, "Backing up $waiting…")
-        !settings.auto -> Triple(Icons.Default.CloudOff, Palette.muted, "Backup off")
-        refreshing && waiting > 0 -> Triple(Icons.Default.CloudSync, Palette.blue, "Backing up $waiting…")
-        waiting > 0 && settings.wifiOnly && !settings.mobilePhotos && !onUnmetered(context) -> Triple(Icons.Default.CloudOff, Palette.amber, "Paused: Wi-Fi only")
-        waiting > 0 && settings.chargingOnly && !charging(context) -> Triple(Icons.Default.CloudOff, Palette.amber, "Paused: charging only")
-        waiting > 0 -> Triple(Icons.Default.CloudSync, Palette.blue, "$waiting to back up")
-        progress.error != null -> Triple(Icons.Default.CloudOff, Palette.amber, "Backup needs a look")
-        else -> Triple(Icons.Default.CloudDone, Palette.green, "Backed up ✓")
+    val display = backupDisplay(context, progress, settings, path != null, waitingHere)
+    val (icon, tint) = when (display.kind) {
+        BackupDisplay.Kind.WORKING, BackupDisplay.Kind.ACTION -> Icons.Default.CloudSync to Palette.blue
+        BackupDisplay.Kind.ATTENTION -> Icons.Default.CloudOff to Palette.amber
+        BackupDisplay.Kind.NEUTRAL -> Icons.Default.CloudOff to Palette.muted
     }
-    Row(Modifier.clip(Gold.pill).background(tint.copy(alpha = 0.16f)).clickable(onClick = onClick)
-        .padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.clip(Gold.medium).background(tint.copy(alpha = 0.16f)).clickable(onClick = onClick)
+        .heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, tint = tint, modifier = Modifier.size(16.dp))
-        Text(" $label", style = MaterialTheme.typography.labelLarge, fontSize = 13.sp, color = tint)
+        Text(" ${display.label}", style = MaterialTheme.typography.labelLarge, fontSize = 13.sp, color = tint)
     }
 }
+
+/** Shared wording for Photos, its backup sheet, and Settings. No changes to worker policy. */
+internal fun backupDisplay(context: Context, progress: Status.Progress, settings: Status.Settings,
+                           connected: Boolean, waiting: Int?): BackupDisplay = BackupDisplay.describe(
+    running = progress.running, pending = progress.pending, error = progress.error,
+    auto = settings.auto, choicePending = Status.firstChoicePending(context),
+    connected = connected, waiting = waiting,
+    wifiWait = settings.wifiOnly && !settings.mobilePhotos && !onUnmetered(context),
+    chargingWait = settings.chargingOnly && !charging(context),
+)
 
 /** Wi-Fi or another network that doesn't count data (what "Wi-Fi only" backup waits for). */
 private fun onUnmetered(context: Context): Boolean = runCatching {

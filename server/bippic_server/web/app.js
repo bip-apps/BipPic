@@ -137,7 +137,7 @@
   }
 
   function grid(items, list) {
-    return h("div", { class: "grid" }, items.map((it) => tile(it, () => openViewer(list || items, (list || items).indexOf(it)))));
+    return h("div", { class: "grid" }, items.map((it) => tile(it, (e) => openViewer(list || items, (list || items).indexOf(it), e.currentTarget))));
   }
 
   // ---------- signing in ----------
@@ -336,7 +336,7 @@
       for (const m of list) {
         const items = m.items.map(asMember);
         mem.append(h("p", { class: "small", text: m.title }),
-          h("div", { class: "strip" }, items.map((it, i) => h("button", { class: "t", onclick: () => openViewer(items, i) }, img(it.thumb)))));
+          h("div", { class: "strip" }, items.map((it, i) => h("button", { class: "t", "aria-label": dateText(it.taken) || "Photo", onclick: (e) => openViewer(items, i, e.currentTarget) }, img(it.thumb)))));
       }
     }).catch(() => {});
     api("/web/api/albums").then((list) => {
@@ -466,14 +466,18 @@
 
   // ---------- the viewer: swipe, pinch zoom, double tap, date and place ----------
 
-  function openViewer(items, start) {
-    let i = Math.max(0, start);
+  function openViewer(items, start, trigger = document.activeElement) {
+    if (!items.length) return;
+    let i = Math.max(0, Math.min(start, items.length - 1));
     let media = null, base = null, scale = 1, tx = 0, ty = 0;
     const ptrs = new Map();
     let gesture = null, lastTap = 0, tapTimer = 0;
-    const prevFocus = document.activeElement;
+    const prevFocus = trigger;
+    const prevOverflow = document.body.style.overflow;
+    const wasInert = app.inert;
     viewerEl.hidden = false;
     viewerEl.classList.remove("bare");
+    app.inert = true;
     document.body.style.overflow = "hidden";
 
     function apply(animate) {
@@ -485,6 +489,7 @@
 
     function render() {
       const it = items[i];
+      viewerEl.classList.remove("bare");
       scale = 1; tx = 0; ty = 0; base = null;
       media = it.video
         ? h("video", { src: it.video, poster: it.src, controls: true, playsinline: true, preload: "metadata" })
@@ -524,17 +529,33 @@
     }
 
     function close() {
+      clearTimeout(tapTimer);
       viewerEl.hidden = true;
       viewerEl.replaceChildren();
-      document.body.style.overflow = "";
+      document.body.style.overflow = prevOverflow;
+      app.inert = wasInert;
       document.removeEventListener("keydown", keys);
-      if (prevFocus && prevFocus.focus) prevFocus.focus({ preventScroll: true });
+      if (prevFocus && prevFocus.isConnected && prevFocus.focus) prevFocus.focus({ preventScroll: true });
     }
 
     function keys(e) {
-      if (e.key === "Escape") close();
-      else if (e.key === "ArrowLeft") go(-1);
-      else if (e.key === "ArrowRight") go(1);
+      if (e.key === "Escape") { e.preventDefault(); close(); return; }
+      if (e.key === "Tab") {
+        viewerEl.classList.remove("bare");
+        const controls = [...viewerEl.querySelectorAll("button:not(:disabled), a[href], video[controls]")];
+        if (!controls.length) return;
+        const first = controls[0], last = controls[controls.length - 1];
+        const active = document.activeElement;
+        if (!viewerEl.contains(active) || (e.shiftKey && active === first) || (!e.shiftKey && active === last)) {
+          e.preventDefault();
+          (e.shiftKey ? last : first).focus();
+        }
+        return;
+      }
+      // Let native video controls handle seeking/volume instead of changing photos underneath them.
+      if (e.target && e.target.closest && e.target.closest("video")) return;
+      if (e.key === "ArrowLeft") { e.preventDefault(); go(-1); }
+      else if (e.key === "ArrowRight") { e.preventDefault(); go(1); }
     }
 
     function zoomAt(px, py, to) {

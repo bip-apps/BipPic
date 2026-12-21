@@ -121,3 +121,8 @@ nav.tabs button.on { color: var(--text); background: var(--chip); }
 .viewer .act.on { color: #FF8FA3; }
 .viewer .count { color: #C9D2DC; font-size: 13px; }
 @media (min-width: 700px) { .grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); } }
+
+.viewer .ib:focus-visible, .viewer .act:focus-visible { outline: 3px solid #8AB4FF; outline-offset: 3px; }
+.viewer .act { min-width: 44px; min-height: 44px; }
+.viewer .ib { min-width: 44px; min-height: 44px; }
+@media (prefers-reduced-motion: reduce) { .viewer .bar { transition: none; } }
