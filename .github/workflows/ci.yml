@@ -28,6 +28,24 @@ jobs:
           chmod +x gradlew
           ./gradlew :app:assembleDebug :tv:assembleDebug :app:testDebugUnitTest --stacktrace
 
+
+      - name: Build unsigned release APKs for local signing
+        if: startsWith(github.ref, 'refs/heads/release/public-')
+        run: |
+          ./gradlew :app:assembleRelease :tv:assembleRelease -Pbip.publicUnsigned=true --stacktrace
+          mkdir -p unsigned-release
+          cp app/build/outputs/apk/release/app-release-unsigned.apk unsigned-release/phone-unsigned.apk
+          cp tv/build/outputs/apk/release/tv-release-unsigned.apk unsigned-release/tv-unsigned.apk
+          cd unsigned-release
+          sha256sum *-unsigned.apk > SHA256SUMS
+
+      - uses: actions/upload-artifact@v7
+        if: startsWith(github.ref, 'refs/heads/release/public-')
+        with:
+          name: unsigned-release-for-local-signing
+          retention-days: 7
+          path: unsigned-release/
+
   server-tests:
     runs-on: ubuntu-latest
     defaults:

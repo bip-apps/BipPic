@@ -50,7 +50,8 @@ android {
         }
         release {
             isMinifyEnabled = false
-            signingConfig = if (hasReleaseKey) signingConfigs.getByName("release")
+            signingConfig = if (providers.gradleProperty("bip.publicUnsigned").orNull == "true") null
+            else if (hasReleaseKey) signingConfigs.getByName("release")
             else signingConfigs.getByName("debug")
         }
     }
