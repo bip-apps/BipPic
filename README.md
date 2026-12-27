@@ -15,6 +15,18 @@ No cloud account, no ads, no tracking. Your photos stay on your server.
 > own risk, and you keep your own backups.
 > [Legal notice](LEGAL.md) · [Privacy](PRIVACY.md) · [Security](SECURITY.md) · [License (AGPL-3.0-or-later)](LICENSE)
 
+## Download the apps
+
+| Distribution | Phone and TV |
+|---|---|
+| New public preview (fresh install only) | [BipPic 0.11.0](https://github.com/bip-apps/BipPic/releases/tag/v0.11.0-migration.1) |
+| Previous stable | [BipPic 0.10.0](https://github.com/bip-apps/BipPic/releases/tag/v0.10.0) |
+
+Both phone and TV APKs and SHA-256 checksums are available from the preview release page.
+**Already have BipPic? Keep your current installation.** The preview was signed with a new public-release key and cannot update older installations in place. Uninstalling can erase local-only data. Do not uninstall just to try the preview. Physical phone/TV acceptance remains pending. The default branch continues to describe the stable source; the preview source is [here](https://github.com/bip-apps/BipPic/tree/release/public-0.11.0).
+
+Official installation guide: [Bip apps](https://bip-apps.github.io/) · [TV installation](https://bip-apps.github.io/tv/).
+
 ## Features
 
 **Phone app** (Android 10+)
