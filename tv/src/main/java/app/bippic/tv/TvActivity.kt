@@ -336,6 +336,7 @@ private fun ServerScreen(onSaved: (String) -> Unit) {
     }
     Column(Modifier.fillMaxSize().padding(72.dp), verticalArrangement = Arrangement.spacedBy(22.dp, Alignment.CenterVertically)) {
         Text("Family photos on this TV", style = MaterialTheme.typography.displayMedium, color = TextC)
+        app.bipconnect.NearbyHomes(enabled = !busy)
         Text("Type your family server's address. Your family's admin can find it in BipPic, under Settings.",
             style = MaterialTheme.typography.bodyLarge, color = Muted)
         Text("Home Wi-Fi only server (no domain): type it with its certificate's fingerprint, as the installer shows it, " +
