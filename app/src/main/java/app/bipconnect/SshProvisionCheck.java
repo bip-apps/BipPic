@@ -15,20 +15,25 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Phone-only, explicitly requested read-only SSH preflight. The QR is a public
+ * Phone-only SSH preflight and locally authorized setup wizard tunnel. The QR is a public
  * identity obtained at the owner's trusted server console. It is NOT an invite.
  * No TOFU, root login, arbitrary remote command, sudo, credentials in output,
- * saved SSH password, or automatic installation. JSch is the SSH transport;
+ * saved SSH password, or remote privilege elevation. JSch is the SSH transport;
  * SHA-256 is provided by the platform JCA.
  */
 public final class SshProvisionCheck {
     private SshProvisionCheck() {}
     private static final Pattern CODE = Pattern.compile(
         "biphome-ssh:v1:([0-9.]{7,15}):([0-9]{1,5}):SHA256:([A-Za-z0-9+/]{43})");
+    private static final Pattern WIZARD = Pattern.compile(
+        "biphome-web:v1:([0-9.]{7,15}):([0-9]{1,5}):SHA256:([A-Za-z0-9+/]{43}):([0-9a-f]{48})");
     private static final Pattern USER = Pattern.compile("[a-zA-Z_][a-zA-Z0-9_.-]{0,31}");
     private static final String COMMAND =
         "LC_ALL=C; export LC_ALL; printf 'BIP_CHECK_V1\\n'; " +
@@ -44,14 +49,19 @@ public final class SshProvisionCheck {
         public final String host;
         public final int port;
         public final String fingerprint;
-        private Target(String host, int port, String fingerprint) {
-            this.host = host; this.port = port; this.fingerprint = fingerprint;
+        private final String wizardToken;
+        private Target(String host, int port, String fingerprint) { this(host, port, fingerprint, null); }
+        private Target(String host, int port, String fingerprint, String wizardToken) {
+            this.host = host; this.port = port; this.fingerprint = fingerprint; this.wizardToken = wizardToken;
         }
+        public boolean isWizard() { return wizardToken != null; }
     }
 
     public static Target parse(String raw) {
-        if (raw == null || raw.length() > 150) throw new IllegalArgumentException("Invalid setup code");
-        Matcher m = CODE.matcher(raw.trim());
+        if (raw == null || raw.length() > 200) throw new IllegalArgumentException("Invalid setup code");
+        Matcher m = WIZARD.matcher(raw.trim());
+        boolean wizard = m.matches();
+        if (!wizard) m = CODE.matcher(raw.trim());
         if (!m.matches() || !privateAddress(m.group(1))) throw new IllegalArgumentException("Invalid local setup code");
         int port = Integer.parseInt(m.group(2));
         if (port < 1 || port > 65535) throw new IllegalArgumentException("Invalid SSH port");
@@ -59,7 +69,7 @@ public final class SshProvisionCheck {
         if (fp.length != 32 || !Base64.getEncoder().withoutPadding().encodeToString(fp).equals(m.group(3))) {
             throw new IllegalArgumentException("Invalid SSH fingerprint");
         }
-        return new Target(m.group(1), port, "SHA256:" + m.group(3));
+        return new Target(m.group(1), port, "SHA256:" + m.group(3), wizard ? m.group(4) : null);
     }
 
     private static boolean privateAddress(String host) {
@@ -144,14 +154,13 @@ public final class SshProvisionCheck {
         return new Report(os,arch,mem,disk,"1".equals(docker),existing);
     }
 
-    public static Report check(Target target, String username, byte[] password) throws Exception {
-        Session session=null; ChannelExec channel=null;
+    private static Session connect(Target target, String username, byte[] password) throws Exception {
+        if (target==null || !validUser(username) || password==null || password.length==0 || password.length>1024)
+            throw new IllegalArgumentException("Invalid account");
+        JSch jsch=new JSch();
+        jsch.setHostKeyRepository(new PinnedRepository(target));
+        Session session=jsch.getSession(username,target.host,target.port);
         try {
-            if (!validUser(username) || password==null || password.length==0 || password.length>1024)
-                throw new IllegalArgumentException("Invalid account");
-            JSch jsch=new JSch();
-            jsch.setHostKeyRepository(new PinnedRepository(target));
-            session=jsch.getSession(username,target.host,target.port);
             session.setConfig("StrictHostKeyChecking","yes");
             session.setConfig("server_host_key","ecdsa-sha2-nistp256");
             session.setConfig("PreferredAuthentications","password");
@@ -159,6 +168,72 @@ public final class SshProvisionCheck {
             session.setPassword(password);
             session.setTimeout(10000);
             session.connect(10000);
+            return session;
+        } catch (Exception e) { session.disconnect(); throw e; }
+    }
+
+    /**
+     * Only the fixed server loopback setup port is forwarded. Nothing opens on Wi-Fi;
+     * this class never invokes sudo or executes commands for the wizard.
+     * A separate local console action authorizes the root-owned server wizard.
+     */
+    public static final class WizardSession implements AutoCloseable {
+        private final Session session;
+        private String token;
+        private final int localPort;
+        private final ScheduledExecutorService timer=Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t=new Thread(r,"bip-wizard-expiry"); t.setDaemon(true); return t;
+        });
+        private WizardSession(Session session, String token, int localPort) {
+            this.session=session; this.token=token; this.localPort=localPort;
+            timer.schedule(this::close,30,TimeUnit.MINUTES);
+        }
+        public synchronized boolean isConnected() { return session.isConnected() && !timer.isShutdown(); }
+        /** Consume URL once, never put it in preferences or logs. */
+        public synchronized String takeSetupUrl() {
+            if (!isConnected() || token==null) throw new IllegalStateException("Setup link unavailable");
+            String url="http://127.0.0.1:"+localPort+"/setup?token="+token;
+            token=null;
+            return url;
+        }
+        public synchronized String homeUrl() {
+            if (!isConnected()) throw new IllegalStateException("Wizard disconnected");
+            return "http://127.0.0.1:"+localPort+"/";
+        }
+        @Override public synchronized void close() {
+            token=null;
+            session.disconnect();
+            timer.shutdownNow();
+        }
+    }
+
+    public static WizardSession openWizard(Target target, String username, byte[] password) throws Exception {
+        return openWizard(target,username,password,8090);
+    }
+
+    private static WizardSession openWizard(Target target, String username, byte[] password, int localPort) throws Exception {
+        Session session=null;
+        try {
+            if (target==null || !target.isWizard()) throw new IllegalArgumentException("Private setup code required");
+            session=connect(target,username,password);
+            session.setServerAliveInterval(10000);
+            session.setServerAliveCountMax(3);
+            // Fixed port matches the server's strict Host allowlist. A busy phone port is an error.
+            int boundPort=session.setPortForwardingL("127.0.0.1",localPort,"127.0.0.1",8090);
+            WizardSession wizard=new WizardSession(session,target.wizardToken,boundPort);
+            session=null;
+            return wizard;
+        } finally {
+            if(session!=null) session.disconnect();
+            if(password!=null) Arrays.fill(password,(byte)0);
+        }
+    }
+
+    public static Report check(Target target, String username, byte[] password) throws Exception {
+        Session session=null; ChannelExec channel=null;
+        try {
+            if (target==null || target.isWizard()) throw new IllegalArgumentException("Read-only setup code required");
+            session=connect(target,username,password);
             channel=(ChannelExec)session.openChannel("exec");
             channel.setCommand(COMMAND);
             channel.setInputStream(null);
