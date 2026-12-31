@@ -119,7 +119,8 @@ fun ProvisionHomeDialog(onDismiss: () -> Unit) {
                     t == null -> {
                         Text("Create your own home server", style = MaterialTheme.typography.titleMedium)
                         Text("1. Prepare your computer", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
-                        Text("On your own Linux computer, open the matching development Bip Home Setup, choose On my phone, and approve preparation on the computer. Home Wi-Fi pairing needs no SSH account.")
+                        Text("With a screen: open the matching development Bip Home Setup on your Linux computer, choose On my phone, and approve preparation.")
+                        Text("No screen? In your existing trusted Linux terminal, run bip-home-headless after installing the verified setup package. Copy the private code if using the same phone.", style = MaterialTheme.typography.bodySmall)
                         Text("Windows setup is not available yet. You can also finish the Linux setup on the computer itself.", style = MaterialTheme.typography.bodySmall)
                         OutlinedButton(onClick = {
                             try { openBrowser("https://bip-apps.github.io/home/#phone-setup") }
