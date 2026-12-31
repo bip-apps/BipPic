@@ -92,6 +92,8 @@ kotlin {
 }
 
 dependencies {
+    // Phone-only SSH provisioning transport (never included in the TV app).
+    implementation("com.github.mwiede:jsch:2.28.9")
     implementation(libs.androidx.core)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)

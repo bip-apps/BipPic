@@ -464,6 +464,11 @@ private fun SignInScreen(activity: MainActivity, immich: Immich, onFriend: () ->
             !hasAddress -> {
                 Text("Your family's photos, on your own server.", color = Palette.muted)
                 app.bipconnect.NearbyHomes(enabled = !busy)
+                var showProvision by remember { mutableStateOf(false) }
+                OutlinedButton(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = { showProvision = true }) {
+                    Text("Set up a new Bip Home")
+                }
+                if (showProvision) app.bipconnect.ProvisionHomeDialog { showProvision = false }
                 Text("Joining a family? Scan the invite your family's admin shows you. Setting up your own server? Type its address, " +
                     "or scan the QR code the BipPic home installer shows.",
                     color = Palette.muted)
