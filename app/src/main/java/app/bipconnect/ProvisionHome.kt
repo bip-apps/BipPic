@@ -34,7 +34,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Owner-initiated, phone-only preflight. No passwords in saved state, logs, or analytics. */
+/** Owner-initiated setup over a verified SSH connection. No passwords in saved state, logs, or analytics. */
 @Composable
 fun ProvisionHomeDialog(onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
@@ -47,6 +47,7 @@ fun ProvisionHomeDialog(onDismiss: () -> Unit) {
     fun openBrowser(url: String) {
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
     }
+    var showAdvanced by remember { mutableStateOf(false) }
     var code by remember { mutableStateOf("") }
     var target by remember { mutableStateOf<SshProvisionCheck.Target?>(null) }
     var confirmed by remember { mutableStateOf(false) }
@@ -94,19 +95,35 @@ fun ProvisionHomeDialog(onDismiss: () -> Unit) {
                         Text(if (r.meetsBasicRequirements()) "Basic compatibility checks passed."
                              else "This computer needs attention before installation.",
                             style = MaterialTheme.typography.titleSmall)
-                        Text("This development pilot checks compatibility only. No files, services or administrator settings were changed. Automatic installation is not available yet.",
+                        Text("This code only checks compatibility. No files, services or administrator settings were changed. To install, prepare the computer locally and scan its private wizard code.",
                             style = MaterialTheme.typography.bodySmall)
                     }
                     t == null -> {
-                        Text("Use your own Linux computer with SSH already enabled. On that computer, open the official Bip Home setup tool and display its phone setup code.")
-                        Text("To prepare a new server: sudo bash install.sh --phone-prepare (verified local bundle). To only check a computer: bash install.sh --phone-code.", style = MaterialTheme.typography.bodySmall)
+                        Text("Create your own home server", style = MaterialTheme.typography.titleMedium)
+                        Text("1. Prepare your computer", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
+                        Text("On your own Linux computer, open Bip Home Setup, choose On my phone, and approve preparation on the computer. This pilot requires an existing SSH login.")
+                        Text("Windows setup is not available yet. You can also finish the Linux setup on the computer itself.", style = MaterialTheme.typography.bodySmall)
+                        OutlinedButton(onClick = {
+                            try { openBrowser("https://bip-apps.github.io/home/#phone-setup") }
+                            catch (_: Exception) { error = "Open bip-apps.github.io/home on your computer for the illustrated guide." }
+                        }, modifier = Modifier.fillMaxWidth()) { Text("View step-by-step guide") }
+                        Text("2. Connect to your computer", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
+                        Text("Keep your phone and computer on the same home Wi-Fi, or your already configured private network. Scan the private code displayed by the setup tool.")
                         OutlinedButton(onClick = {
                             scan.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
                                 .setPrompt("Scan the setup code from your own computer").setBeepEnabled(false).setOrientationLocked(false))
                         }, modifier = Modifier.fillMaxWidth()) { Text("Scan setup code") }
                         OutlinedTextField(code, { code = it.take(200); error = null }, label = { Text("Or paste setup code") },
                             modifier = Modifier.fillMaxWidth(), singleLine = true, visualTransformation = PasswordVisualTransformation())
-                        Text("Scan only a code shown on your computer. A prepared wizard code is private and works once.", style = MaterialTheme.typography.bodySmall)
+                        Text("Scan only a code shown on your computer. A prepared wizard code is private and works once. Don't share it.", style = MaterialTheme.typography.bodySmall)
+                        Text("3. Install and verify", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
+                        Text("After the verified connection, choose your apps and home Wi-Fi in the secure setup page. The server must confirm installation before you pair devices.")
+                        TextButton(onClick = { showAdvanced = !showAdvanced }) {
+                            Text(if (showAdvanced) "Hide advanced Linux instructions" else "Advanced Linux instructions")
+                        }
+                        if (showAdvanced) {
+                            Text("For administrators using the matching verified development bundle: sudo bash install.sh --phone-prepare opens the locally authorized wizard. bash install.sh --phone-code only checks compatibility.", style = MaterialTheme.typography.bodySmall)
+                        }
                     }
                     else -> {
                         Text("Computer: ${t.host}:${t.port}", style = MaterialTheme.typography.titleMedium)
