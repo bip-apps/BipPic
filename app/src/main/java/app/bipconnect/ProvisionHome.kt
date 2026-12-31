@@ -40,6 +40,12 @@ fun ProvisionHomeDialog(onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var wizard by remember { mutableStateOf<SshProvisionCheck.WizardSession?>(null) }
+    var lanWizard by remember { mutableStateOf<LanProvision.Session?>(null) }
+    val connected = wizard != null || lanWizard != null
+    DisposableEffect(lanWizard) {
+        val active = lanWizard
+        onDispose { active?.close() }
+    }
     DisposableEffect(wizard) {
         val active = wizard
         onDispose { active?.close() }
@@ -50,6 +56,7 @@ fun ProvisionHomeDialog(onDismiss: () -> Unit) {
     var showAdvanced by remember { mutableStateOf(false) }
     var code by remember { mutableStateOf("") }
     var target by remember { mutableStateOf<SshProvisionCheck.Target?>(null) }
+    var lanTarget by remember { mutableStateOf<LanProvision.Target?>(null) }
     var confirmed by remember { mutableStateOf(false) }
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -57,27 +64,28 @@ fun ProvisionHomeDialog(onDismiss: () -> Unit) {
     var report by remember { mutableStateOf<SshProvisionCheck.Report?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     fun readCode(value: String) {
-        code = value.take(200)
-        target = runCatching { SshProvisionCheck.parse(code) }.getOrNull()
-        if (target != null) code = ""
+        code = value.take(320)
+        lanTarget = runCatching { LanProvision.parse(code) }.getOrNull()
+        target = if (lanTarget == null) runCatching { SshProvisionCheck.parse(code) }.getOrNull() else null
+        if (target != null || lanTarget != null) code = ""
         confirmed = false
         password = ""
         report = null
-        error = if (target == null) "This is not a valid local Bip Home setup code." else null
+        error = if (target == null && lanTarget == null) "This is not a valid local Bip Home setup code." else null
     }
     val scan = rememberLauncherForActivityResult(ScanContract()) { result ->
         result.contents?.let { readCode(it) }
     }
     AlertDialog(
         onDismissRequest = { if (!busy) { password = ""; onDismiss() } },
-        title = { Text(if (wizard != null) "Finish setup" else if (report != null) "Computer checked" else "Set up a new Bip Home") },
+        title = { Text(if (connected) "Finish setup" else if (report != null) "Computer checked" else "Set up a new Bip Home") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 val r = report
                 val t = target
                 when {
-                    wizard != null -> {
-                        Text("The setup page is connected through encrypted SSH.", color = MaterialTheme.colorScheme.primary)
+                    connected -> {
+                        Text("The setup page is connected through an encrypted private connection.", color = MaterialTheme.colorScheme.primary)
                         Text("Finish in the browser. Keep this connection open until installation completes. You can return here to close it; the connection expires after 30 minutes.")
                         Text("The server owner authorized the wizard on the computer. The browser opens a local address; do not enter credentials if the address changes or the connection has closed.", style = MaterialTheme.typography.bodySmall)
                     }
@@ -98,22 +106,32 @@ fun ProvisionHomeDialog(onDismiss: () -> Unit) {
                         Text("This code only checks compatibility. No files, services or administrator settings were changed. To install, prepare the computer locally and scan its private wizard code.",
                             style = MaterialTheme.typography.bodySmall)
                     }
+                    lanTarget != null -> {
+                        Text("Connect to your computer", style = MaterialTheme.typography.titleMedium)
+                        Text(lanTarget!!.host)
+                        Text("No server password required. The connection is encrypted and verifies the certificate from your QR code.")
+                        Row {
+                            Checkbox(checked = confirmed, enabled = !busy, onCheckedChange = { confirmed = it })
+                            Text("I scanned this code directly from my own computer.", modifier = Modifier.weight(1f),
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
                     t == null -> {
                         Text("Create your own home server", style = MaterialTheme.typography.titleMedium)
                         Text("1. Prepare your computer", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
-                        Text("On your own Linux computer, open Bip Home Setup, choose On my phone, and approve preparation on the computer. This pilot requires an existing SSH login.")
+                        Text("On your own Linux computer, open the matching development Bip Home Setup, choose On my phone, and approve preparation on the computer. Home Wi-Fi pairing needs no SSH account.")
                         Text("Windows setup is not available yet. You can also finish the Linux setup on the computer itself.", style = MaterialTheme.typography.bodySmall)
                         OutlinedButton(onClick = {
                             try { openBrowser("https://bip-apps.github.io/home/#phone-setup") }
                             catch (_: Exception) { error = "Open bip-apps.github.io/home on your computer for the illustrated guide." }
                         }, modifier = Modifier.fillMaxWidth()) { Text("View step-by-step guide") }
                         Text("2. Connect to your computer", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
-                        Text("Keep your phone and computer on the same home Wi-Fi, or your already configured private network. Scan the private code displayed by the setup tool.")
+                        Text("Keep your phone and computer on the same home Wi-Fi. Scan the private code displayed by the setup tool. Advanced SSH setup remains available on a configured private network.")
                         OutlinedButton(onClick = {
                             scan.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
                                 .setPrompt("Scan the setup code from your own computer").setBeepEnabled(false).setOrientationLocked(false))
                         }, modifier = Modifier.fillMaxWidth()) { Text("Scan setup code") }
-                        OutlinedTextField(code, { code = it.take(200); error = null }, label = { Text("Or paste setup code") },
+                        OutlinedTextField(code, { code = it.take(320); error = null }, label = { Text("Or paste setup code") },
                             modifier = Modifier.fillMaxWidth(), singleLine = true, visualTransformation = PasswordVisualTransformation())
                         Text("Scan only a code shown on your computer. A prepared wizard code is private and works once. Don't share it.", style = MaterialTheme.typography.bodySmall)
                         Text("3. Install and verify", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
@@ -150,11 +168,36 @@ fun ProvisionHomeDialog(onDismiss: () -> Unit) {
         },
         confirmButton = {
             when {
-                wizard != null -> Button(onClick = {
-                    try { openBrowser(wizard!!.homeUrl()) }
+                connected -> Button(onClick = {
+                    try { openBrowser(lanWizard?.homeUrl() ?: wizard!!.homeUrl()) }
                     catch (_: Exception) { error = "The setup connection closed or no browser is available. Return to the computer for a new code." }
                 }) { Text("Open setup page") }
                 report != null -> TextButton(onClick = onDismiss) { Text("Done") }
+                lanTarget != null -> Button(enabled = confirmed && !busy, onClick = {
+                    val selected = lanTarget ?: return@Button
+                    busy = true
+                    error = null
+                    scope.launch {
+                        val opened = java.util.concurrent.atomic.AtomicReference<LanProvision.Session?>()
+                        try {
+                            val active = withContext(Dispatchers.IO) {
+                                LanProvision.openWizard(selected).also { opened.set(it) }
+                            }
+                            lanWizard = active
+                            opened.set(null)
+                            lanTarget = null
+                            openBrowser(active.takeSetupUrl())
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            lanWizard?.close(); lanWizard = null
+                            error = "Couldn't connect. Keep the computer window open, use the same home Wi-Fi and generate a fresh code if needed."
+                        } finally {
+                            opened.getAndSet(null)?.close()
+                            busy = false
+                        }
+                    }
+                }) { Text(if (busy) "Connecting…" else "Open secure setup") }
                 target == null -> Button(enabled = code.isNotBlank(), onClick = { readCode(code) }) { Text("Next") }
                 else -> Button(enabled = !busy && confirmed && SshProvisionCheck.validUser(username) && password.isNotBlank(),
                     onClick = {
@@ -196,11 +239,11 @@ fun ProvisionHomeDialog(onDismiss: () -> Unit) {
             }
         },
         dismissButton = {
-            if (wizard != null) TextButton(onClick = { wizard?.close(); wizard = null; onDismiss() }) { Text("Close connection") }
+            if (connected) TextButton(onClick = { wizard?.close(); wizard = null; lanWizard?.close(); lanWizard = null; onDismiss() }) { Text("Close connection") }
             else if (report == null) TextButton(enabled = !busy, onClick = {
                 password = ""
-                if (target != null) { target = null; confirmed = false; error = null } else onDismiss()
-            }) { Text(if (target != null) "Back" else "Cancel") }
+                if (target != null || lanTarget != null) { target = null; lanTarget = null; confirmed = false; error = null } else onDismiss()
+            }) { Text(if (target != null || lanTarget != null) "Back" else "Cancel") }
         }
     )
 }
