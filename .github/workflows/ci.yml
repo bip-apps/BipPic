@@ -23,6 +23,14 @@ jobs:
           java-version: 21
           distribution: temurin
           cache: gradle
+      - name: Check direct LAN setup-code validation
+        run: |
+          out="$(mktemp -d)"
+          javac -d "$out" app/src/main/java/app/bipconnect/LanProvision.java tools/provision/LanProvisionSmoke.java
+          java -cp "$out" app.bipconnect.LanProvisionSmoke --parse-only
+          javac -d "$out" app/src/main/java/app/bipconnect/BoxOwnership.java tools/provision/BoxOwnershipSmoke.java
+          java -cp "$out" app.bipconnect.BoxOwnershipSmoke
+
       - name: Build debug apps
         run: |
           chmod +x gradlew

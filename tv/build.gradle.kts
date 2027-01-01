@@ -6,6 +6,7 @@ plugins {
 }
 
 android {
+    sourceSets.getByName("main").kotlin.directories.add("../shared/src/main/java")
     namespace = "app.bippic.tv"
     compileSdk = 37
 
