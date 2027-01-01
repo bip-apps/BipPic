@@ -39,6 +39,11 @@ import kotlinx.coroutines.withContext
 fun ProvisionHomeDialog(onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    var boxFlow by remember { mutableStateOf(false) }
+    if (boxFlow) {
+        BoxOwnershipDialog { boxFlow = false }
+        return
+    }
     var wizard by remember { mutableStateOf<SshProvisionCheck.WizardSession?>(null) }
     var lanWizard by remember { mutableStateOf<LanProvision.Session?>(null) }
     val connected = wizard != null || lanWizard != null
@@ -118,6 +123,10 @@ fun ProvisionHomeDialog(onDismiss: () -> Unit) {
                     }
                     t == null -> {
                         Text("Create your own home server", style = MaterialTheme.typography.titleMedium)
+                        OutlinedButton(onClick = { boxFlow = true }, modifier = Modifier.fillMaxWidth()) {
+                            Text("Activate my Bip Box")
+                        }
+                        Text("Already have a computer? Continue below.", style = MaterialTheme.typography.bodySmall)
                         Text("1. Prepare your computer", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
                         Text("With a screen: open the matching development Bip Home Setup on your Linux computer, choose On my phone, and approve preparation.")
                         Text("No screen? In your existing trusted Linux terminal, run bip-home-headless after installing the verified setup package. Copy the private code if using the same phone.", style = MaterialTheme.typography.bodySmall)
