@@ -32,6 +32,7 @@ public final class BoxOwnership {
         public final int port;
         private final InetAddress address;
         public Endpoint(String host,int port) {
+            if (host == null) throw new IllegalArgumentException("Invalid private endpoint");
             String[] parts=host.split("\\.",-1);
             if (parts.length!=4 || port<1024 || port>65535) throw new IllegalArgumentException("Invalid private endpoint");
             byte[] b=new byte[4]; int[] n=new int[4];
@@ -59,7 +60,7 @@ public final class BoxOwnership {
         for(int i=0;i<32;i++) out[i]=(byte)Integer.parseInt(s.substring(i*2,i*2+2),16);
         return out;
     }
-    private static SSLContext context(Label label) throws GeneralSecurityException {
+    static SSLContext context(Label label) throws GeneralSecurityException {
         byte[] pin=decode(label.pin);
         SSLContext ctx=SSLContext.getInstance("TLS");
         ctx.init(null,new TrustManager[]{new X509TrustManager(){
@@ -82,8 +83,24 @@ public final class BoxOwnership {
     public static boolean claim(Label label, Endpoint endpoint, String owner) throws IOException,GeneralSecurityException {
         return request(label,endpoint,owner,true);
     }
+    private static void validateOwner(Label label, String owner) {
+        if(label==null || owner==null || !HEX.matcher(owner).matches() || owner.equals(label.claim))
+            throw new IllegalArgumentException("Invalid owner secret");
+    }
+    // Kept package-private so both variants can test exact protocol messages without a real box.
+    static String encodeRequest(Label label, String owner, boolean claim) {
+        validateOwner(label, owner);
+        return "{\"op\":\""+(claim?"CLAIM":"STATUS")+"\",\"device\":\""+label.id+"\",\"owner\":\""+owner+"\""
+                +(claim?",\"claim\":\""+label.claim+"\"":"")+"}\n";
+    }
+    static boolean parseReply(String reply) throws IOException {
+        if ("{\"ok\":true,\"state\":\"claimed\"}".equals(reply)) return true;
+        if ("{\"ok\":false}".equals(reply)) return false;
+        throw new IOException("Invalid ownership response");
+    }
     private static boolean request(Label label,Endpoint endpoint,String owner,boolean claim) throws IOException,GeneralSecurityException {
-        if(owner==null || !HEX.matcher(owner).matches() || owner.equals(label.claim)) throw new IllegalArgumentException("Invalid owner secret");
+        validateOwner(label, owner);
+        if(endpoint==null) throw new IllegalArgumentException("Invalid private endpoint");
         try(SSLSocket s=(SSLSocket)context(label).getSocketFactory().createSocket()){
             s.connect(new InetSocketAddress(endpoint.address,endpoint.port),4000);
             s.setSoTimeout(4000);
@@ -91,8 +108,7 @@ public final class BoxOwnership {
             for(String p:s.getSupportedProtocols()) if(p.equals("TLSv1.2") || p.equals("TLSv1.3")) protocols.add(p);
             s.setEnabledProtocols(protocols.toArray(new String[0]));
             s.startHandshake(); // pin verification happens before any secret is written
-            String msg="{\"op\":\""+(claim?"CLAIM":"STATUS")+"\",\"device\":\""+label.id+"\",\"owner\":\""+owner+"\""
-                       +(claim?",\"claim\":\""+label.claim+"\"":"")+"}\n";
+            String msg=encodeRequest(label,owner,claim);
             s.getOutputStream().write(msg.getBytes(StandardCharsets.US_ASCII));
             s.getOutputStream().flush();
             ByteArrayOutputStream b=new ByteArrayOutputStream();
@@ -105,10 +121,7 @@ public final class BoxOwnership {
                 int ch=in.read();
                 if(ch<0) break;
                 if(ch=='\n') {
-                    String reply=b.toString("US-ASCII");
-                    if(reply.equals("{\"ok\":true,\"state\":\"claimed\"}")) return true;
-                    if(reply.equals("{\"ok\":false}")) return false;
-                    break;
+                    return parseReply(b.toString("US-ASCII"));
                 }
                 b.write(ch);
             }
@@ -116,3 +129,4 @@ public final class BoxOwnership {
         }
     }
 }
+

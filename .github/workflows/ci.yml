@@ -29,7 +29,9 @@ jobs:
           javac -d "$out" app/src/main/java/app/bipconnect/LanProvision.java tools/provision/LanProvisionSmoke.java
           java -cp "$out" app.bipconnect.LanProvisionSmoke --parse-only
           javac -d "$out" app/src/main/java/app/bipconnect/BoxOwnership.java tools/provision/BoxOwnershipSmoke.java
-          java -cp "$out" app.bipconnect.BoxOwnershipSmoke
+          # Ephemeral test certificate; never a release/signing key.
+          keytool -genkeypair -alias fixture -keyalg RSA -keysize 2048 -validity 1 -dname "CN=Bip Box test fixture" -storetype PKCS12 -keystore "$out/ownership-fixture.p12" -storepass fixturepass -keypass fixturepass
+          java -cp "$out" app.bipconnect.BoxOwnershipSmoke "$out/ownership-fixture.p12"
 
       - name: Build debug apps
         run: |
